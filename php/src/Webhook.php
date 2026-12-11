@@ -174,6 +174,13 @@ final class Webhook
                 TriggerEvent::MAIL_QUARANTINE_REJECTED,
                 TriggerEvent::MAIL_EXPIRED => WebhookData::mailHoldOutcome($webhook->data),
                 TriggerEvent::MAIL_INBOUND => WebhookData::inboundMail($webhook->data),
+                TriggerEvent::PUSH_ACCEPTED,
+                TriggerEvent::PUSH_DELIVERED,
+                TriggerEvent::PUSH_RETRYING,
+                TriggerEvent::PUSH_FAILED,
+                TriggerEvent::PUSH_TOKEN_INVALID => WebhookData::pushEvent($webhook->data),
+                TriggerEvent::PROVIDER_UNHEALTHY,
+                TriggerEvent::PROVIDER_RECOVERED => WebhookData::pushProviderHealth($webhook->data),
                 default => null,
             };
         } catch (\UnexpectedValueException $e) {

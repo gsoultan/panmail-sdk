@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // WebhookPayload is the typed data of a webhook delivery: one of *MailEvent,
-// *MailHeld, *MailHoldOutcome or *InboundMail. Switch on its type, or on the
-// delivery's Event, which decides it.
+// *MailHeld, *MailHoldOutcome, *InboundMail, *PushEvent or
+// *PushProviderHealth. Switch on its type, or on the delivery's Event, which
+// decides it.
 type WebhookPayload interface {
 	isWebhookPayload()
 }
@@ -152,10 +154,79 @@ type InboundMail struct {
 	Headers map[string]string
 }
 
-func (*MailEvent) isWebhookPayload()       {}
-func (*MailHeld) isWebhookPayload()        {}
-func (*MailHoldOutcome) isWebhookPayload() {}
-func (*InboundMail) isWebhookPayload()     {}
+// PushEvent is the payload of TriggerEventPushAccepted, PushRetrying,
+// PushFailed and PushTokenInvalid: what became of one push to one target.
+type PushEvent struct {
+	// MessageID is what SendPush returned; DeliveryID is this target's.
+	MessageID  string
+	DeliveryID string
+	ProviderID string
+
+	// RecipientID is the one the push was sent with.
+	RecipientID string
+
+	// Token is the whole device token, on a push to devices. On
+	// TriggerEventPushTokenInvalid it is the one to delete. Topic and
+	// Condition are set instead on a push to those; exactly one of the three
+	// is.
+	Token     string
+	Topic     string
+	Condition string
+
+	// TargetDisplay is the target as the console shows it, a token
+	// shortened.
+	TargetDisplay string
+
+	// Platform and Outcome are the full names, the same constants a push
+	// response carries, though the webhook spells them short.
+	Platform PushPlatform
+	Outcome  PushOutcome
+
+	Attempts int
+
+	// ErrorCode is FCM's or the gateway's — UNREGISTERED, UNAVAILABLE,
+	// KNOWN_INVALID — and ErrorMessage its prose. Blame says whose fix it
+	// is: "token", "message", "provider" or "fcm".
+	ErrorCode    string
+	ErrorMessage string
+	Blame        string
+
+	FCMMessageID string
+
+	// NextAttemptAt is when a retrying push goes again; zero otherwise.
+	NextAttemptAt time.Time
+
+	// SkippedKnownInvalid is a token the gateway already knew was dead, so
+	// it did not call FCM for it.
+	SkippedKnownInvalid bool
+
+	// Metadata is the push's own, as it was sent.
+	Metadata map[string]string
+}
+
+// PushProviderHealth is the payload of TriggerEventProviderUnhealthy and
+// TriggerEventProviderRecovered.
+type PushProviderHealth struct {
+	ProviderID   string
+	ProviderName string
+
+	// Channel is "PUSH".
+	Channel string
+
+	// Health is "UNHEALTHY" or "HEALTHY", as of Since.
+	Health string
+	Since  time.Time
+
+	// Reason is why it was marked unhealthy; empty on a recovery.
+	Reason string
+}
+
+func (*MailEvent) isWebhookPayload()          {}
+func (*MailHeld) isWebhookPayload()           {}
+func (*MailHoldOutcome) isWebhookPayload()    {}
+func (*InboundMail) isWebhookPayload()        {}
+func (*PushEvent) isWebhookPayload()          {}
+func (*PushProviderHealth) isWebhookPayload() {}
 
 // ParseWebhook verifies a delivery exactly as VerifyWebhook does, then decodes
 // its data into the type its event names.
@@ -198,6 +269,11 @@ func ParseWebhook(secret string, header http.Header, body []byte, opts ...Webhoo
 		payload, err = decodeMailHoldOutcome(event.Data)
 	case TriggerEventMailInbound:
 		payload, err = decodeInboundMail(event.Data)
+	case TriggerEventPushAccepted, TriggerEventPushDelivered, TriggerEventPushRetrying,
+		TriggerEventPushFailed, TriggerEventPushTokenInvalid:
+		payload, err = decodePushEvent(event.Data)
+	case TriggerEventProviderUnhealthy, TriggerEventProviderRecovered:
+		payload, err = decodePushProviderHealth(event.Data)
 	default:
 		return &ParsedWebhook{Webhook: event}, nil
 	}
@@ -360,6 +436,98 @@ func decodeInboundMail(data json.RawMessage) (*InboundMail, error) {
 		Timestamp: time.Time(wire.Timestamp),
 		Headers:   wire.Headers,
 	}, nil
+}
+
+func decodePushEvent(data json.RawMessage) (*PushEvent, error) {
+	var wire struct {
+		MessageID           string            `json:"message_id"`
+		DeliveryID          string            `json:"delivery_id"`
+		ProviderID          string            `json:"provider_id"`
+		RecipientID         string            `json:"recipient_id"`
+		Token               string            `json:"token"`
+		Topic               string            `json:"topic"`
+		Condition           string            `json:"condition"`
+		TargetDisplay       string            `json:"target_display"`
+		Platform            string            `json:"platform"`
+		Outcome             string            `json:"outcome"`
+		Attempts            int               `json:"attempts"`
+		ErrorCode           string            `json:"error_code"`
+		ErrorMessage        string            `json:"error_message"`
+		Blame               string            `json:"blame"`
+		FCMMessageID        string            `json:"fcm_message_id"`
+		NextAttemptAt       int64             `json:"next_attempt_at"`
+		SkippedKnownInvalid bool              `json:"skipped_known_invalid"`
+		Metadata            map[string]string `json:"metadata"`
+	}
+	if err := decodeStrict(data, &wire); err != nil {
+		return nil, err
+	}
+	return &PushEvent{
+		MessageID:           wire.MessageID,
+		DeliveryID:          wire.DeliveryID,
+		ProviderID:          wire.ProviderID,
+		RecipientID:         wire.RecipientID,
+		Token:               wire.Token,
+		Topic:               wire.Topic,
+		Condition:           wire.Condition,
+		TargetDisplay:       wire.TargetDisplay,
+		Platform:            PushPlatform(fullEnumName("PUSH_PLATFORM_", wire.Platform)),
+		Outcome:             PushOutcome(fullEnumName("PUSH_OUTCOME_", wire.Outcome)),
+		Attempts:            wire.Attempts,
+		ErrorCode:           wire.ErrorCode,
+		ErrorMessage:        wire.ErrorMessage,
+		Blame:               wire.Blame,
+		FCMMessageID:        wire.FCMMessageID,
+		NextAttemptAt:       unixOrZero(wire.NextAttemptAt),
+		SkippedKnownInvalid: wire.SkippedKnownInvalid,
+		Metadata:            wire.Metadata,
+	}, nil
+}
+
+func decodePushProviderHealth(data json.RawMessage) (*PushProviderHealth, error) {
+	var wire struct {
+		ProviderID   string `json:"provider_id"`
+		ProviderName string `json:"provider_name"`
+		Channel      string `json:"channel"`
+		Health       string `json:"health"`
+		Since        int64  `json:"since"`
+		Reason       string `json:"reason"`
+	}
+	if err := decodeStrict(data, &wire); err != nil {
+		return nil, err
+	}
+	return &PushProviderHealth{
+		ProviderID:   wire.ProviderID,
+		ProviderName: wire.ProviderName,
+		Channel:      wire.Channel,
+		Health:       wire.Health,
+		Since:        unixOrZero(wire.Since),
+		Reason:       wire.Reason,
+	}, nil
+}
+
+// fullEnumName turns a push webhook's short enum spelling (ACCEPTED) into the
+// enum's name (PUSH_OUTCOME_ACCEPTED). The gateway leaves a platform out when
+// there is none, which is the enum's zero value; a value already in full is
+// taken as it is.
+func fullEnumName(prefix, short string) string {
+	switch {
+	case short == "":
+		return prefix + "UNSPECIFIED"
+	case strings.HasPrefix(short, prefix):
+		return short
+	default:
+		return prefix + short
+	}
+}
+
+// unixOrZero reads Unix seconds, leaving an absent zero as the zero time
+// rather than 1970.
+func unixOrZero(seconds int64) time.Time {
+	if seconds == 0 {
+		return time.Time{}
+	}
+	return time.Unix(seconds, 0).UTC()
 }
 
 // statusFromWire names a delivery event's type. The gateway sends the

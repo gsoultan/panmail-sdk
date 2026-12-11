@@ -10,6 +10,18 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **Push notifications** — `Client.SendPush` and `Client.PushMessage` in Go,
+  `$client->sendPush()` and `$client->pushMessage()` in PHP, sending through a
+  gateway's Firebase Cloud Messaging provider and reading a push back. Every
+  push needs an idempotency key; a reused one is
+  `IdempotencyKeyConflictError` / `IdempotencyKeyConflictException`, and with
+  transport retries on, a push whose outcome is unknown is asked again.
+  `PushOutcome` and `PushPlatform` hold the gateway's enum names, checked
+  against new fixtures. The seven push webhook events are new trigger
+  constants, and `ParseWebhook` / `Webhook::parse` decode them into `PushEvent`
+  (the full device token included, on `PUSH_TOKEN_INVALID`) and
+  `PushProviderHealth`. It needs a gateway with the push service.
+
 - **Readiness** — `Client.Ready` in Go and `$client->ready()` in PHP ask the
   gateway's `/readyz` whether it can serve right now, database included.
   `NotReadyError` / `NotReadyException` is the gateway saying no, with the

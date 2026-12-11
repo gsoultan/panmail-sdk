@@ -388,6 +388,13 @@ func TestTriggerEventConstantsMatchTheSharedFixture(t *testing.T) {
 		"MAIL_RELEASED":            panmail.TriggerEventMailReleased,
 		"MAIL_QUARANTINE_REJECTED": panmail.TriggerEventMailQuarantineRejected,
 		"MAIL_EXPIRED":             panmail.TriggerEventMailExpired,
+		"PUSH_ACCEPTED":            panmail.TriggerEventPushAccepted,
+		"PUSH_DELIVERED":           panmail.TriggerEventPushDelivered,
+		"PUSH_RETRYING":            panmail.TriggerEventPushRetrying,
+		"PUSH_FAILED":              panmail.TriggerEventPushFailed,
+		"PUSH_TOKEN_INVALID":       panmail.TriggerEventPushTokenInvalid,
+		"PROVIDER_UNHEALTHY":       panmail.TriggerEventProviderUnhealthy,
+		"PROVIDER_RECOVERED":       panmail.TriggerEventProviderRecovered,
 	}
 
 	for name, want := range fixture.Constants {
