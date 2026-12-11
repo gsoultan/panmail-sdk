@@ -154,7 +154,10 @@ func (v *WebhookVerifier) Verify(header http.Header, body []byte) (*WebhookEvent
 	if v.macs.New == nil {
 		return nil, &WebhookError{Reason: "no signing secret was supplied"}
 	}
-	mac := v.macs.Get().(*webhookMAC)
+	mac, ok := v.macs.Get().(*webhookMAC)
+	if !ok { // unreachable: the pool only ever holds what New makes
+		return nil, &WebhookError{Reason: "the verifier is not usable"}
+	}
 	defer v.macs.Put(mac)
 	return verifyWebhook(v.opts, mac, header, body)
 }
@@ -233,12 +236,6 @@ type webhookEnvelope struct {
 	Data      json.RawMessage `json:"data"`
 }
 
-// signWebhook is the gateway's scheme: the timestamp, a dot, then the body,
-// under HMAC-SHA256, hex encoded and prefixed with the algorithm.
-func signWebhook(secret string, timestamp int64, body []byte) string {
-	return string(newWebhookMAC(secret).sign(timestamp, body))
-}
-
 const (
 	webhookSignaturePrefix = "sha256="
 	webhookSignatureLen    = len(webhookSignaturePrefix) + 2*sha256.Size
@@ -260,8 +257,9 @@ func newWebhookMAC(secret string) *webhookMAC {
 	return m
 }
 
-// sign returns signWebhook's value in m's own buffer, valid until the next
-// call.
+// sign returns the gateway's signature in m's own buffer: the timestamp, a
+// dot, then the body, under HMAC-SHA256, hex encoded and prefixed with the
+// algorithm. It is valid until the next call.
 func (m *webhookMAC) sign(timestamp int64, body []byte) []byte {
 	m.h.Reset()
 	// hash.Hash.Write never returns an error, which is why nothing here checks
