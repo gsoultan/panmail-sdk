@@ -10,6 +10,13 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **Reusable webhook verifier** — `NewWebhookVerifier(secret, opts...)`
+  returns a `WebhookVerifier` whose `Verify` and `Parse` run the same checks
+  as `VerifyWebhook` and `ParseWebhook` but keep the keyed HMAC between
+  calls: 3 allocations per verification instead of 16, and safe for
+  concurrent use. `VerifyWebhook` itself went from 16 to 13. Both are held
+  to those counts by a test.
+
 - **Readiness** — `Client.Ready` in Go and `$client->ready()` in PHP ask the
   gateway's `/readyz` whether it can serve right now, database included.
   `NotReadyError` / `NotReadyException` is the gateway saying no, with the

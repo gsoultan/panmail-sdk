@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -122,7 +124,54 @@ func VerifyWebhook(secret string, header http.Header, body []byte, opts ...Webho
 	if secret == "" {
 		return nil, &WebhookError{Reason: "no signing secret was supplied"}
 	}
+	return verifyWebhook(resolveWebhookOptions(opts), newWebhookMAC(secret), header, body)
+}
 
+// WebhookVerifier verifies deliveries signed with one secret. It is
+// VerifyWebhook and ParseWebhook for a receiver that handles many: the keyed
+// HMAC and its scratch are reused across calls instead of rebuilt for each,
+// which leaves a verification three allocations — decoding the envelope and
+// the event returned — where VerifyWebhook makes thirteen. Safe for
+// concurrent use.
+type WebhookVerifier struct {
+	opts webhookOptions
+	macs sync.Pool
+}
+
+// NewWebhookVerifier returns a verifier for secret. The options are those of
+// VerifyWebhook. An empty secret is refused by every call, as VerifyWebhook
+// refuses it.
+func NewWebhookVerifier(secret string, opts ...WebhookOption) *WebhookVerifier {
+	v := &WebhookVerifier{opts: resolveWebhookOptions(opts)}
+	if secret != "" {
+		v.macs.New = func() any { return newWebhookMAC(secret) }
+	}
+	return v
+}
+
+// Verify is VerifyWebhook with this verifier's secret and options.
+func (v *WebhookVerifier) Verify(header http.Header, body []byte) (*WebhookEvent, error) {
+	if v.macs.New == nil {
+		return nil, &WebhookError{Reason: "no signing secret was supplied"}
+	}
+	mac, ok := v.macs.Get().(*webhookMAC)
+	if !ok { // unreachable: the pool only ever holds what New makes
+		return nil, &WebhookError{Reason: "the verifier is not usable"}
+	}
+	defer v.macs.Put(mac)
+	return verifyWebhook(v.opts, mac, header, body)
+}
+
+// Parse is ParseWebhook with this verifier's secret and options.
+func (v *WebhookVerifier) Parse(header http.Header, body []byte) (*ParsedWebhook, error) {
+	event, err := v.Verify(header, body)
+	if err != nil {
+		return nil, err
+	}
+	return parseVerified(event)
+}
+
+func resolveWebhookOptions(opts []WebhookOption) webhookOptions {
 	resolved := webhookOptions{tolerance: DefaultWebhookTolerance, now: time.Now}
 	for _, opt := range opts {
 		opt(&resolved)
@@ -130,7 +179,10 @@ func VerifyWebhook(secret string, header http.Header, body []byte, opts ...Webho
 	if resolved.tolerance <= 0 {
 		resolved.tolerance = DefaultWebhookTolerance
 	}
+	return resolved
+}
 
+func verifyWebhook(resolved webhookOptions, mac *webhookMAC, header http.Header, body []byte) (*WebhookEvent, error) {
 	signature := header.Get(WebhookSignatureHeader)
 	rawTimestamp := header.Get(WebhookTimestampHeader)
 	if signature == "" || rawTimestamp == "" {
@@ -151,18 +203,11 @@ func VerifyWebhook(secret string, header http.Header, body []byte, opts ...Webho
 			"the timestamp is %s away from now, outside the %s tolerance", drift.Round(time.Second), resolved.tolerance)}
 	}
 
-	// hmac.Equal rather than ==, so the comparison does not return early on
-	// the first differing byte and leak how much of a guess was right.
-	if !hmac.Equal([]byte(signature), []byte(signWebhook(secret, seconds, body))) {
+	if !constantTimeEqual(mac.sign(seconds, body), signature) {
 		return nil, &WebhookError{Reason: "the signature does not match the body"}
 	}
 
-	var envelope struct {
-		Event     string          `json:"event"`
-		TenantID  string          `json:"tenant_id"`
-		Timestamp int64           `json:"timestamp"`
-		Data      json.RawMessage `json:"data"`
-	}
+	var envelope webhookEnvelope
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		// The signature already matched, so this is the gateway sending
 		// something this version does not understand rather than an attack.
@@ -183,14 +228,60 @@ func VerifyWebhook(secret string, header http.Header, body []byte, opts ...Webho
 	}, nil
 }
 
-// signWebhook is the gateway's scheme: the timestamp, a dot, then the body,
-// under HMAC-SHA256, hex encoded and prefixed with the algorithm.
-func signWebhook(secret string, timestamp int64, body []byte) string {
-	mac := hmac.New(sha256.New, []byte(secret))
+// webhookEnvelope is the body the gateway signs.
+type webhookEnvelope struct {
+	Event     string          `json:"event"`
+	TenantID  string          `json:"tenant_id"`
+	Timestamp int64           `json:"timestamp"`
+	Data      json.RawMessage `json:"data"`
+}
+
+const (
+	webhookSignaturePrefix = "sha256="
+	webhookSignatureLen    = len(webhookSignaturePrefix) + 2*sha256.Size
+)
+
+// webhookMAC is an HMAC keyed with one secret, with the buffers signing
+// writes through. The buffers are fields rather than locals because anything
+// handed to a hash.Hash escapes to the heap; here they come with the struct.
+type webhookMAC struct {
+	h       hash.Hash
+	scratch [24]byte
+	sum     [sha256.Size]byte
+	out     [webhookSignatureLen]byte
+}
+
+func newWebhookMAC(secret string) *webhookMAC {
+	m := &webhookMAC{h: hmac.New(sha256.New, []byte(secret))}
+	copy(m.out[:], webhookSignaturePrefix)
+	return m
+}
+
+// sign returns the gateway's signature in m's own buffer: the timestamp, a
+// dot, then the body, under HMAC-SHA256, hex encoded and prefixed with the
+// algorithm. It is valid until the next call.
+func (m *webhookMAC) sign(timestamp int64, body []byte) []byte {
+	m.h.Reset()
 	// hash.Hash.Write never returns an error, which is why nothing here checks
-	// for one — and why this is two Writes rather than an Fprintf whose error
-	// would have to be ignored explicitly.
-	mac.Write([]byte(strconv.FormatInt(timestamp, 10) + "."))
-	mac.Write(body)
-	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	// for one.
+	m.h.Write(append(strconv.AppendInt(m.scratch[:0], timestamp, 10), '.'))
+	m.h.Write(body)
+	hex.Encode(m.out[len(webhookSignaturePrefix):], m.h.Sum(m.sum[:0]))
+	return m.out[:]
+}
+
+// constantTimeEqual is hmac.Equal for a byte slice and a string, without
+// converting the string. It does not return early on the first differing
+// byte, so the time it takes does not leak how much of a guess was right.
+// Only the length is compared openly, as hmac.Equal does too: the length of a
+// signature is public.
+func constantTimeEqual(want []byte, got string) bool {
+	if len(want) != len(got) {
+		return false
+	}
+	var diff byte
+	for i := range want {
+		diff |= want[i] ^ got[i]
+	}
+	return diff == 0
 }
