@@ -20,3 +20,6 @@ lint:
       - proto/panmail/v1/email_provider_service.proto
     RPC_RESPONSE_STANDARD_NAME:
       - proto/panmail/v1/email_provider_service.proto
+      # StreamDashboard answers with DashboardUpdate, a stream of updates
+      # rather than one response; the gateway owns the name.
+      - proto/panmail/v1/event_service.proto
