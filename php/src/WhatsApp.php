@@ -91,7 +91,7 @@ final class WhatsApp
                 $wire['name'] = $r->name;
             }
             if ($r->values !== []) {
-                $wire['values'] = array_values($r->values);
+                $wire['values'] = $r->values;
             }
             $recipients[] = $wire;
         }
