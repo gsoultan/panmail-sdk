@@ -125,6 +125,9 @@ final class Client
      * Connect procedures, not one of them, so it has no proto and no Connect
      * error envelope.
      */
+    private const SEND_PUSH_PROCEDURE = '/panmail.v1.PushService/SendPush';
+    private const GET_PUSH_MESSAGE_PROCEDURE = '/panmail.v1.PushService/GetPushMessage';
+
     private const READY_PATH = '/readyz';
 
     /**
@@ -284,6 +287,126 @@ final class Client
                 $outcomeRetries++;
             }
         }
+    }
+
+    /**
+     * Queues a push and returns once the gateway has it stored, with one
+     * delivery per target. Each delivery starts PushOutcome::QUEUED — or
+     * INVALID_TOKEN, for a token the gateway already knows is dead — and what
+     * became of it arrives later through the PUSH_* webhooks.
+     *
+     * The key needs the push:send scope. A push whose outcome is unknown is
+     * asked again only with the transportRetries option; every push carries a
+     * key, so the repeat finds the first one rather than sending a second.
+     *
+     * @throws InvalidMessageException         what the gateway would refuse, or a push that cannot be encoded
+     * @throws IdempotencyKeyConflictException the key was used for a different push
+     * @throws AuthException                   the key was missing, rejected, or lacks push:send
+     * @throws ApiException                    any other refusal; failed_precondition here is the gateway
+     *                                         unable to read the provider's credentials, not a suppression
+     * @throws TransportException              the request did not complete
+     */
+    public function sendPush(Push $push): PushResult
+    {
+        $body = self::encodeRequest($push->toArray(), 'the push');
+
+        $retries = 0;
+        for (;;) {
+            try {
+                $decoded = $this->exchange(self::SEND_PUSH_PROCEDURE, $body, $this->classifyPush(...), 'a push result');
+
+                return new PushResult(
+                    messageId: self::text($decoded['messageId'] ?? ''),
+                    deliveries: self::pushDeliveries($decoded['deliveries'] ?? []),
+                    duplicate: ($decoded['duplicate'] ?? false) === true,
+                );
+            } catch (UnknownOutcome $unknown) {
+                if ($retries >= $this->transportRetries) {
+                    throw $unknown->error;
+                }
+                usleep(self::transportBackoffMicros($retries));
+                $retries++;
+            }
+        }
+    }
+
+    /**
+     * Reads a push back: its deliveries as they stand now. The key needs the
+     * push:read scope. Nothing is retried; reading changes nothing.
+     *
+     * @throws InvalidMessageException no message id
+     * @throws AuthException           the key was missing, rejected, or lacks push:read
+     * @throws ApiException            any other refusal; an unknown id is not_found
+     * @throws TransportException      the request did not complete, or the answer held no push
+     */
+    public function pushMessage(string $messageId): PushMessage
+    {
+        if ($messageId === '') {
+            throw new InvalidMessageException('panmail: a push message id is required');
+        }
+        $body = self::encodeRequest(['id' => $messageId], 'the push message id');
+        $decoded = $this->post(self::GET_PUSH_MESSAGE_PROCEDURE, $body, $this->classify(...), 'a push message');
+
+        $m = $decoded['message'] ?? null;
+        if (!is_array($m)) {
+            throw new TransportException('panmail: the gateway answered without the push');
+        }
+        $metadata = [];
+        $raw = $m['metadata'] ?? [];
+        foreach (is_array($raw) ? $raw : [] as $key => $value) {
+            $metadata[(string) $key] = self::text($value);
+        }
+
+        return new PushMessage(
+            id: self::text($m['id'] ?? ''),
+            providerId: self::text($m['providerId'] ?? ''),
+            idempotencyKey: self::text($m['idempotencyKey'] ?? ''),
+            recipientId: self::text($m['recipientId'] ?? ''),
+            metadata: $metadata,
+            createdAt: self::timestamp($m['createdAt'] ?? null),
+            deliveries: self::pushDeliveries($m['deliveries'] ?? []),
+        );
+    }
+
+    /**
+     * The part of each PushDelivery this client reads. Its targetKind is not
+     * kept: targetDisplay says which target it is.
+     *
+     * @return list<PushDelivery>
+     */
+    private static function pushDeliveries(mixed $listed): array
+    {
+        $out = [];
+        foreach (is_array($listed) ? $listed : [] as $d) {
+            if (!is_array($d)) {
+                continue;
+            }
+            // protobuf JSON leaves a zero value out, so no platform or
+            // outcome is UNSPECIFIED; a number the enum has no name for keeps
+            // its decimal spelling.
+            $platform = self::text($d['platform'] ?? '');
+            $outcome = self::text($d['outcome'] ?? '');
+            $out[] = new PushDelivery(
+                id: self::text($d['id'] ?? ''),
+                messageId: self::text($d['messageId'] ?? ''),
+                providerId: self::text($d['providerId'] ?? ''),
+                targetDisplay: self::text($d['targetDisplay'] ?? ''),
+                platform: $platform === '' ? PushPlatform::UNSPECIFIED : $platform,
+                recipientId: self::text($d['recipientId'] ?? ''),
+                outcome: $outcome === '' ? PushOutcome::UNSPECIFIED : $outcome,
+                attempts: (int) self::text($d['attempts'] ?? 0),
+                nextAttemptAt: self::timestamp($d['nextAttemptAt'] ?? null),
+                errorCode: self::text($d['errorCode'] ?? ''),
+                errorMessage: self::text($d['errorMessage'] ?? ''),
+                httpStatus: (int) self::text($d['httpStatus'] ?? 0),
+                fcmMessageId: self::text($d['fcmMessageId'] ?? ''),
+                skippedKnownInvalid: ($d['skippedKnownInvalid'] ?? false) === true,
+                createdAt: self::timestamp($d['createdAt'] ?? null),
+                updatedAt: self::timestamp($d['updatedAt'] ?? null),
+            );
+        }
+
+        return $out;
     }
 
     /**
@@ -883,6 +1006,26 @@ final class Client
             ),
             default => self::classifyCode($code, $message, $status),
         };
+    }
+
+    /**
+     * The push send's own reading of a refusal. already_exists is a reused
+     * key, as on the mail send, but failed_precondition is the gateway unable
+     * to decrypt the provider's credentials — not a suppressed recipient — and
+     * nothing on this path is rate limited, so neither is read into a class.
+     */
+    private function classifyPush(Response $response): ApiException
+    {
+        [$code, $message] = self::refusalOf($response);
+        if ($code === 'already_exists') {
+            return new IdempotencyKeyConflictException(
+                "panmail: the idempotency key was already used for a different push: $message",
+                $code,
+                $response->status
+            );
+        }
+
+        return self::classifyCode($code, $message, $response->status);
     }
 
     /**

@@ -147,6 +147,93 @@ final class WebhookData
         );
     }
 
+    /** @throws \UnexpectedValueException */
+    public static function pushEvent(mixed $data): PushEvent
+    {
+        $d = self::object($data, 'the data');
+
+        $metadata = [];
+        $raw = $d['metadata'] ?? null;
+        if ($raw !== null) {
+            foreach (self::object($raw, 'metadata') as $key => $value) {
+                if ($value !== null && !is_string($value)) {
+                    throw new \UnexpectedValueException("metadata $key is not a string");
+                }
+                $metadata[(string) $key] = (string) $value;
+            }
+        }
+        $skipped = $d['skipped_known_invalid'] ?? null;
+        if ($skipped !== null && !is_bool($skipped)) {
+            throw new \UnexpectedValueException('skipped_known_invalid is not a boolean');
+        }
+
+        return new PushEvent(
+            messageId: self::string($d, 'message_id'),
+            deliveryId: self::string($d, 'delivery_id'),
+            providerId: self::string($d, 'provider_id'),
+            recipientId: self::string($d, 'recipient_id'),
+            token: self::string($d, 'token'),
+            topic: self::string($d, 'topic'),
+            condition: self::string($d, 'condition'),
+            targetDisplay: self::string($d, 'target_display'),
+            platform: self::fullEnumName('PUSH_PLATFORM_', self::string($d, 'platform')),
+            outcome: self::fullEnumName('PUSH_OUTCOME_', self::string($d, 'outcome')),
+            attempts: self::int($d, 'attempts'),
+            errorCode: self::string($d, 'error_code'),
+            errorMessage: self::string($d, 'error_message'),
+            blame: self::string($d, 'blame'),
+            fcmMessageId: self::string($d, 'fcm_message_id'),
+            nextAttemptAt: self::unix($d, 'next_attempt_at'),
+            skippedKnownInvalid: $skipped === true,
+            metadata: $metadata,
+        );
+    }
+
+    /** @throws \UnexpectedValueException */
+    public static function pushProviderHealth(mixed $data): PushProviderHealth
+    {
+        $d = self::object($data, 'the data');
+
+        return new PushProviderHealth(
+            providerId: self::string($d, 'provider_id'),
+            providerName: self::string($d, 'provider_name'),
+            channel: self::string($d, 'channel'),
+            health: self::string($d, 'health'),
+            since: self::unix($d, 'since'),
+            reason: self::string($d, 'reason'),
+        );
+    }
+
+    /**
+     * A push webhook's short enum spelling (ACCEPTED) as the enum's name
+     * (PUSH_OUTCOME_ACCEPTED). The gateway leaves a platform out when there is
+     * none, which is the enum's zero value; a value already in full is taken
+     * as it is.
+     */
+    private static function fullEnumName(string $prefix, string $short): string
+    {
+        if ($short === '') {
+            return $prefix . 'UNSPECIFIED';
+        }
+
+        return str_starts_with($short, $prefix) ? $short : $prefix . $short;
+    }
+
+    /**
+     * Unix seconds, with an absent zero as no time rather than 1970.
+     *
+     * @param array<mixed> $d
+     */
+    private static function unix(array $d, string $key): ?\DateTimeImmutable
+    {
+        $seconds = self::int($d, $key);
+        if ($seconds === 0) {
+            return null;
+        }
+
+        return (new \DateTimeImmutable('@' . $seconds))->setTimezone(new \DateTimeZone('UTC'));
+    }
+
     /**
      * A JSON object. An empty one decodes to an empty PHP array, which is
      * indistinguishable from [] and so accepted as one.

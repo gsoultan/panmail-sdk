@@ -309,6 +309,50 @@ succeeds, so a removal is safe to repeat. The address was usually suppressed by
 a hard bounce or a complaint: mailing it again before that has changed is how
 a sending reputation is spent.
 
+## Push notifications
+
+Push goes through Firebase Cloud Messaging, from a push provider set up in the
+gateway's console (its service account stays on the gateway). Sending needs a
+key with **`push:send`**, and reading one back **`push:read`**; neither is
+granted by default.
+
+```go
+result, err := client.SendPush(ctx, panmail.Push{
+    ProviderID:     providerID,
+    IdempotencyKey: "order-1042/shipped", // required on every push
+    RecipientID:    "user-42",
+    Devices:        []panmail.PushDevice{{Token: token, Platform: panmail.PushPlatformAndroid}},
+    Title:          "Your order shipped",
+    Body:           "It arrives Thursday.",
+    ImageURL:       "https://cdn.example.com/parcel.png",
+    Sound:          "default",
+})
+```
+
+```php
+$result = $client->sendPush(new Push(
+    providerId: $providerId,
+    idempotencyKey: 'order-1042/shipped', // required on every push
+    devices: [new PushDevice($token, PushPlatform::ANDROID)],
+    title: 'Your order shipped',
+    body: 'It arrives Thursday.',
+    recipientId: 'user-42',
+    imageUrl: 'https://cdn.example.com/parcel.png',
+    sound: 'default',
+));
+```
+
+The target is exactly one of devices, a topic or a condition. A push comes back
+with one delivery per target, queued: what became of each arrives later as a
+`PUSH_*` webhook, or from `PushMessage` / `pushMessage`. A repeat with the same
+key returns the first send, marked `Duplicate` / `duplicate`. Pictures and
+sounds are URLs the device fetches, never bytes in the request.
+
+**Act on `PUSH_TOKEN_INVALID`.** Its `PushEvent` carries the whole token, and
+the gateway will not send to it again: delete it where you keep it.
+`PROVIDER_UNHEALTHY` means the provider's credentials keep failing; its pushes
+wait, not fail, until `PROVIDER_RECOVERED`.
+
 ## Is the gateway ready?
 
 `Ready` / `ready()` asks the gateway's `/readyz`, the same check a load

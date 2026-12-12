@@ -390,6 +390,8 @@ one body of each shape, byte for byte as the gateway built it.
 | `MAIL_HELD` | a hold | `id` (the review-queue id), `direction` (`outbound`/`inbound`), `message_id`¹, `rule_id`¹, `rule_name`, `from`, `recipients`, `subject`, `size_bytes`, `attachment_count`, `attachment_names`¹, `matched` (`field`, `operator`, `values`¹, `header`¹, `number`¹), `held_at`, `expires_at`¹ |
 | `MAIL_RELEASED`, `MAIL_QUARANTINE_REJECTED`, `MAIL_EXPIRED` | how a hold ended | `id`, `direction`, `message_id`¹, `rule_id`¹, `rule_name`, `from`, `recipients`, `subject`, `held_at`, `decided_at`, `reviewed_by`¹, `note`¹ — no reviewer on an expiry |
 | `MAIL_INBOUND` | an inbound message | `id`¹, `tenant_id`¹, `from`¹, `to`¹, `subject`¹, `body_html`¹, `body_text`¹, `timestamp` (`{seconds, nanos}`)¹, `headers`¹ |
+| `PUSH_ACCEPTED`, `PUSH_RETRYING`, `PUSH_FAILED`, `PUSH_TOKEN_INVALID` | one push to one target | `message_id`, `delivery_id`, `provider_id`, `recipient_id`¹, `target_kind` (`TOKEN`/`TOPIC`/`CONDITION`), `token`¹ (the **full** device token), `topic`¹, `condition`¹, `target_display`, `platform`¹ (`ANDROID`/`IOS`/`WEB`), `outcome` (short form, `ACCEPTED`), `attempts`, `error_code`¹, `error_message`¹, `blame`¹, `fcm_message_id`¹, `next_attempt_at`¹ (Unix seconds), `skipped_known_invalid`¹, `metadata`¹ |
+| `PROVIDER_UNHEALTHY`, `PROVIDER_RECOVERED` | a push provider's health | `provider_id`, `provider_name`, `channel` (`PUSH`), `health` (`HEALTHY`/`UNHEALTHY`), `since` (Unix seconds), `reason`¹ |
 
 ¹ Left out when empty.
 
@@ -399,6 +401,12 @@ The trigger is coarser than the event: `MAIL_BOUNCED` fires for `BOUNCED`,
 
 A hold and its outcome carry no body and no attachment content. An inbound
 message carries both bodies.
+
+A push payload spells its `outcome` and `platform` **short**: `ACCEPTED`, not
+`PUSH_OUTCOME_ACCEPTED`. The SDKs turn them into the full names, the same ones
+a push response carries, so one constant compares against both.
+`PUSH_DELIVERED` is in the enum and never sent: FCM reports nothing after it
+accepts a push.
 
 ### The event vocabulary
 
@@ -414,6 +422,11 @@ WEBHOOK_TRIGGER_EVENT_MAIL_OPENED     WEBHOOK_TRIGGER_EVENT_MAIL_QUARANTINE_REJE
 WEBHOOK_TRIGGER_EVENT_MAIL_CLICKED    WEBHOOK_TRIGGER_EVENT_MAIL_EXPIRED
 WEBHOOK_TRIGGER_EVENT_MAIL_BOUNCED    WEBHOOK_TRIGGER_EVENT_MAIL_INBOUND
 WEBHOOK_TRIGGER_EVENT_MAIL_REJECTED   WEBHOOK_TRIGGER_EVENT_UNSPECIFIED
+
+WEBHOOK_TRIGGER_EVENT_PUSH_ACCEPTED   WEBHOOK_TRIGGER_EVENT_PUSH_TOKEN_INVALID
+WEBHOOK_TRIGGER_EVENT_PUSH_DELIVERED  WEBHOOK_TRIGGER_EVENT_PROVIDER_UNHEALTHY
+WEBHOOK_TRIGGER_EVENT_PUSH_RETRYING   WEBHOOK_TRIGGER_EVENT_PROVIDER_RECOVERED
+WEBHOOK_TRIGGER_EVENT_PUSH_FAILED
 ```
 
 > **Do not match on `mail.bounced`.** Dotted names appear in the gateway's own
@@ -431,7 +444,13 @@ rule held. A subscriber acting on "rejected" needs to know which it received.
 deadline with nobody having decided. It does not say a message was refused, it
 says a review queue went unwatched.
 
-The SDKs expose all twelve — `panmail.TriggerEventMailHeld`,
+`PUSH_TOKEN_INVALID` is the one a push sender must act on: the device token is
+dead (the app was uninstalled, or the token rotated), the payload carries the
+whole token, and the gateway will not send to it again. Delete it where you
+keep it. `PROVIDER_UNHEALTHY` means a provider's credentials keep failing; its
+pushes wait rather than fail until `PROVIDER_RECOVERED`.
+
+The SDKs expose all nineteen — `panmail.TriggerEventMailHeld`,
 `TriggerEvent::MAIL_HELD` — checked against
 [`testdata/webhook-events.json`](../testdata/webhook-events.json), which is
 generated from the proto.
@@ -477,9 +496,11 @@ known-good vectors if you are implementing this yourself.
 ### Typed payloads
 
 `ParseWebhook` in Go and `Webhook::parse` in PHP verify exactly as above, then
-decode `data` by the event: `MailEvent`, `MailHeld`, `MailHoldOutcome` or
-`InboundMail`. A delivery event's `type` number comes back as its `Status`
-name, and an inbound timestamp is read in either form.
+decode `data` by the event: `MailEvent`, `MailHeld`, `MailHoldOutcome`,
+`InboundMail`, `PushEvent` or `PushProviderHealth`. A delivery event's `type`
+number comes back as its `Status` name, an inbound timestamp is read in either
+form, a push's short `outcome` and `platform` come back as `PushOutcome` and
+`PushPlatform` names, and Unix seconds come back as times.
 
 - **An event they have no type for is not refused.** It comes back verified,
   with no payload and the raw data alongside. The gateway adds events, and a
@@ -778,6 +799,106 @@ The SDKs: `Ready` / `ready()`. A `503` carrying a `status` is
 `200` whose body is not `"status":"ready"` is an error too, because a gateway
 too old to have the route, or a proxy serving a web app on every path, answers
 `200` with a page. The answer is read to 64 KiB at most. Nothing is retried.
+
+---
+
+## Sending a push
+
+Push notifications go through Firebase Cloud Messaging, from a push provider
+configured on the gateway (its service account stays there). The send is its
+own procedure, with its own key scope and its own refusals.
+
+### The request
+
+```
+POST https://mail.example.com/panmail.v1.PushService/SendPush
+Content-Type: application/json
+X-API-Key: <your key>
+```
+
+The key needs **`push:send`**, which no key gets by default.
+
+```json
+{
+  "providerId": "3f1c2b7a-…",
+  "idempotencyKey": "order-1042/shipped",
+  "recipientId": "user-42",
+  "devices": [{ "token": "fcm-token-…", "platform": "PUSH_PLATFORM_ANDROID" }],
+  "title": "Your order shipped",
+  "body": "It arrives Thursday.",
+  "imageUrl": "https://cdn.example.com/parcel.png",
+  "sound": "default",
+  "data": { "order": "1042" },
+  "metadata": { "order": "1042" }
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `providerId` | Required: the push provider to send through. |
+| `idempotencyKey` | **Required**, at most 200 bytes. A repeat with the same key and the same request answers with the first send and `"duplicate": true`; the same key with a different request is `already_exists`. |
+| `devices`, `topic`, `condition` | The target, **exactly one** of: device tokens (each with the platform it is for), a topic, or a condition. A token the gateway already knows is dead is not sent to; its delivery comes back `PUSH_OUTCOME_INVALID_TOKEN` at once with `skippedKnownInvalid`. |
+| `title`, `body`, `imageUrl`, `sound`, `androidChannelId` | What the device shows. A picture is a URL FCM fetches, not bytes in the request. |
+| `data`, `attachments` | String data for the app, and attachments (`name`, `url`, `mimeType`, `sizeBytes`) for it to fetch: each needs an https `url`, and the gateway puts them in `data` under the key `attachments`, which `data` may then not use itself. `sizeBytes` is an int64, a string in protobuf JSON. |
+| `collapseKey`, `ttlSeconds`, `androidPriority` | Passed to FCM. Zero takes the provider's defaults. |
+| `metadata` | Yours: echoed back in every push webhook for this message. |
+
+### The response
+
+```json
+{
+  "messageId": "0193b2f1-…",
+  "deliveries": [
+    {
+      "id": "0193b2f1-…",
+      "messageId": "0193b2f1-…",
+      "providerId": "3f1c2b7a-…",
+      "targetKind": "PUSH_TARGET_KIND_TOKEN",
+      "targetDisplay": "fcm-toke…uvwxyz",
+      "platform": "PUSH_PLATFORM_ANDROID",
+      "outcome": "PUSH_OUTCOME_QUEUED",
+      "attempts": 0,
+      "nextAttemptAt": "2026-12-01T10:00:02Z",
+      "createdAt": "2026-12-01T10:00:02Z"
+    }
+  ],
+  "duplicate": false
+}
+```
+
+One delivery per target. A send is queued, not delivered: a delivery starts
+`PUSH_OUTCOME_QUEUED` and its outcome arrives later as a push webhook. The
+token itself is never sent back, only `targetDisplay`.
+
+| Code | On `SendPush` it means |
+| --- | --- |
+| `invalid_argument` | The request is wrong: no provider, no key, not exactly one kind of target, a bad token or topic, nothing to show, or a payload past FCM's 4 KB. |
+| `not_found` | No such provider in the tenant. |
+| `already_exists` | The idempotency key was used for a different request. |
+| `failed_precondition` | The gateway cannot decrypt the provider's credentials. **Not** a suppressed recipient, as it is on the mail send. |
+| `unauthenticated`, `permission_denied` | The key, or its scope. |
+
+### Reading a push back
+
+`GetPushMessage` (`{"id": "<messageId>"}`, scope **`push:read`**) answers with
+`{"message": {…}}`: the message's `id`, `providerId`, `idempotencyKey`,
+`recipientId`, `targetKind`, `payloadJson`, `metadata`, `createdAt` and its
+`deliveries` as they stand now. An unknown id is `not_found`.
+
+### What the SDKs add
+
+`SendPush` / `sendPush` and `PushMessage` / `pushMessage`:
+
+- A push with no idempotency key is refused before anything is sent, and so is
+  a read with no id. The gateway would refuse the first; it would answer the
+  second with `not_found` for the wrong reason.
+- `already_exists` is the idempotency-key conflict error, as on the mail send.
+  `failed_precondition` is left as the API error, because it means something
+  else here.
+- With transport retries turned on, a push whose outcome is unknown is asked
+  again. Every push carries a key, so the repeat finds the first send.
+- `targetKind` and `payloadJson` are not decoded: the deliveries say which
+  target each is, and the payload is what the caller sent.
 
 ---
 

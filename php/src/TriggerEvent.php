@@ -56,6 +56,39 @@ final class TriggerEvent
     public const MAIL_EXPIRED = 'WEBHOOK_TRIGGER_EVENT_MAIL_EXPIRED';
 
     /**
+     * PUSH_ACCEPTED through PUSH_TOKEN_INVALID report one push to one target.
+     * Accepted is FCM taking it, not the device showing it; FCM reports
+     * nothing further.
+     */
+    public const PUSH_ACCEPTED = 'WEBHOOK_TRIGGER_EVENT_PUSH_ACCEPTED';
+
+    /** Reserved and never sent today: FCM does not report delivery to a device. */
+    public const PUSH_DELIVERED = 'WEBHOOK_TRIGGER_EVENT_PUSH_DELIVERED';
+
+    /** A temporary failure; the push goes again at the payload's nextAttemptAt. */
+    public const PUSH_RETRYING = 'WEBHOOK_TRIGGER_EVENT_PUSH_RETRYING';
+
+    /**
+     * Final: FCM refused the message, the provider is misconfigured, or the
+     * retries ran out. The payload's blame says whose fix it is.
+     */
+    public const PUSH_FAILED = 'WEBHOOK_TRIGGER_EVENT_PUSH_FAILED';
+
+    /**
+     * A dead device token: the app was uninstalled or the token rotated. The
+     * payload carries the full token to delete; the gateway will not send to
+     * it again.
+     */
+    public const PUSH_TOKEN_INVALID = 'WEBHOOK_TRIGGER_EVENT_PUSH_TOKEN_INVALID';
+
+    /**
+     * A push provider whose credentials keep failing; its pushes are paused,
+     * not failed, until a check passes and PROVIDER_RECOVERED follows.
+     */
+    public const PROVIDER_UNHEALTHY = 'WEBHOOK_TRIGGER_EVENT_PROVIDER_UNHEALTHY';
+    public const PROVIDER_RECOVERED = 'WEBHOOK_TRIGGER_EVENT_PROVIDER_RECOVERED';
+
+    /**
      * protobuf's zero value, not a reason a webhook ever fires. Here because
      * the gateway's enum has it, and a client that quietly omitted a value
      * would be the start of the two drifting.

@@ -44,6 +44,36 @@ const (
 	// not say a message was refused, it says a queue went unwatched.
 	TriggerEventMailExpired TriggerEvent = "WEBHOOK_TRIGGER_EVENT_MAIL_EXPIRED"
 
+	// TriggerEventPushAccepted through TriggerEventPushTokenInvalid report
+	// one push to one target. Accepted is FCM taking it, not the device
+	// showing it; FCM reports nothing further.
+	TriggerEventPushAccepted TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PUSH_ACCEPTED"
+
+	// TriggerEventPushDelivered is reserved and never sent today: FCM does
+	// not report delivery to a device. Here because the gateway's enum has
+	// it.
+	TriggerEventPushDelivered TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PUSH_DELIVERED"
+
+	// TriggerEventPushRetrying is a temporary failure; the push goes again
+	// at the payload's NextAttemptAt.
+	TriggerEventPushRetrying TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PUSH_RETRYING"
+
+	// TriggerEventPushFailed is final: FCM refused the message, the provider
+	// is misconfigured, or the retries ran out. The payload's Blame says
+	// whose fix it is.
+	TriggerEventPushFailed TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PUSH_FAILED"
+
+	// TriggerEventPushTokenInvalid is a dead device token: the app was
+	// uninstalled or the token rotated. The payload carries the full token
+	// to delete; the gateway will not send to it again.
+	TriggerEventPushTokenInvalid TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PUSH_TOKEN_INVALID"
+
+	// TriggerEventProviderUnhealthy is a push provider whose credentials keep
+	// failing; its pushes are paused, not failed, until a check passes and
+	// TriggerEventProviderRecovered follows.
+	TriggerEventProviderUnhealthy TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PROVIDER_UNHEALTHY"
+	TriggerEventProviderRecovered TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PROVIDER_RECOVERED"
+
 	// TriggerEventUnspecified is protobuf's zero value, not a reason a webhook
 	// ever fires. Here because the gateway's enum has it, and a client that
 	// quietly omitted a value would be the start of the two drifting.
