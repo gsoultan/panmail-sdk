@@ -257,7 +257,12 @@ func ParseWebhook(secret string, header http.Header, body []byte, opts ...Webhoo
 	if err != nil {
 		return nil, err
 	}
+	return parseVerified(event)
+}
 
+// parseVerified decodes a verified event's data by its kind.
+func parseVerified(event *WebhookEvent) (*ParsedWebhook, error) {
+	var err error
 	var payload WebhookPayload
 	switch event.Event {
 	case TriggerEventMailSent, TriggerEventMailDelivered, TriggerEventMailOpened,

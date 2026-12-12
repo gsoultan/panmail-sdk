@@ -422,6 +422,17 @@ case panmail.TriggerEventMailExpired:
 }
 ```
 
+A handler that receives many deliveries can build a verifier once and reuse
+it. It runs the same checks and keeps the keyed HMAC between calls, so a
+verification costs three allocations instead of thirteen; it is safe to share
+between requests:
+
+```go
+var webhooks = panmail.NewWebhookVerifier(os.Getenv("PANMAIL_WEBHOOK_SECRET"))
+
+event, err := webhooks.Verify(r.Header, body) // or webhooks.Parse
+```
+
 `event.deliveryId` is stable across retries, and the gateway does retry: store
 it and ignore a repeat, or a bounce will suppress an address more than once.
 

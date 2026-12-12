@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -545,4 +546,24 @@ func TestPushConstantsMatchTheSharedFixtures(t *testing.T) {
 		"IOS":         string(panmail.PushPlatformIOS),
 		"WEB":         string(panmail.PushPlatformWeb),
 	})
+}
+
+// The reusable verifier decodes through the same path, so a push reaches it
+// typed as well.
+func TestAWebhookVerifierReadsAPushEvent(t *testing.T) {
+	body := gatewayBody(t, "push_token_invalid")
+	now := time.Now()
+	header := http.Header{}
+	header.Set(panmail.WebhookDeliveryHeader, "delivery-1")
+	header.Set(panmail.WebhookTimestampHeader, strconv.FormatInt(now.Unix(), 10))
+	header.Set(panmail.WebhookSignatureHeader, signLikeTheGateway(t, webhookSecret, now.Unix(), body))
+
+	parsed, err := panmail.NewWebhookVerifier(webhookSecret).Parse(header, body)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	event, ok := parsed.Payload.(*panmail.PushEvent)
+	if !ok || event.Token != "fcm-token-abcdefghijklmnopqrstuvwxyz" {
+		t.Errorf("payload = %#v", parsed.Payload)
+	}
 }
