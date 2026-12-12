@@ -68,9 +68,32 @@ const (
 	// to delete; the gateway will not send to it again.
 	TriggerEventPushTokenInvalid TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PUSH_TOKEN_INVALID"
 
-	// TriggerEventProviderUnhealthy is a push provider whose credentials keep
-	// failing; its pushes are paused, not failed, until a check passes and
-	// TriggerEventProviderRecovered follows.
+	// TriggerEventWhatsAppAccepted is Qontak taking a WhatsApp send: one
+	// event per number of a direct send, one for a whole bulk send.
+	// TriggerEventWhatsAppStatus reports what WhatsApp did next.
+	TriggerEventWhatsAppAccepted TriggerEvent = "WEBHOOK_TRIGGER_EVENT_WHATSAPP_ACCEPTED"
+
+	// TriggerEventWhatsAppFailed is final: Qontak refused the send, the
+	// retries ran out, or a bulk send's contact list failed.
+	TriggerEventWhatsAppFailed TriggerEvent = "WEBHOOK_TRIGGER_EVENT_WHATSAPP_FAILED"
+
+	// TriggerEventWhatsAppStatus is WhatsApp reporting one recipient's
+	// message sent, delivered, read or failed.
+	TriggerEventWhatsAppStatus TriggerEvent = "WEBHOOK_TRIGGER_EVENT_WHATSAPP_STATUS"
+
+	// TriggerEventWhatsAppMessageReceived is a customer writing to one of
+	// the tenant's WhatsApp numbers. Free-text replies are allowed until the
+	// payload's ReplyBefore.
+	TriggerEventWhatsAppMessageReceived TriggerEvent = "WEBHOOK_TRIGGER_EVENT_WHATSAPP_MESSAGE_RECEIVED"
+
+	// TriggerEventWhatsAppTemplateStatus is WhatsApp's review of a template:
+	// approved or rejected.
+	TriggerEventWhatsAppTemplateStatus TriggerEvent = "WEBHOOK_TRIGGER_EVENT_WHATSAPP_TEMPLATE_STATUS"
+
+	// TriggerEventProviderUnhealthy is a push or WhatsApp provider whose
+	// credentials keep failing; its sends are paused, not failed, until a
+	// check passes and TriggerEventProviderRecovered follows. The payload's
+	// Channel says which.
 	TriggerEventProviderUnhealthy TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PROVIDER_UNHEALTHY"
 	TriggerEventProviderRecovered TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PROVIDER_RECOVERED"
 

@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace Panmail;
 
-/** The payload of TriggerEvent::PROVIDER_UNHEALTHY and PROVIDER_RECOVERED. */
+/**
+ * The payload of TriggerEvent::PROVIDER_UNHEALTHY and PROVIDER_RECOVERED, for
+ * a push provider and, despite the name, a WhatsApp one: $channel says which.
+ */
 final class PushProviderHealth implements WebhookPayload
 {
     public function __construct(
         public readonly string $providerId,
         public readonly string $providerName,
 
-        /** "PUSH". */
+        /** "PUSH" or "WHATSAPP". */
         public readonly string $channel,
 
         /** "UNHEALTHY" or "HEALTHY", as of $since. */

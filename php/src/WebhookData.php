@@ -204,6 +204,76 @@ final class WebhookData
         );
     }
 
+    /** @throws \UnexpectedValueException */
+    public static function whatsAppEvent(mixed $data): WhatsAppEvent
+    {
+        $d = self::object($data, 'the data');
+
+        $metadata = [];
+        $raw = $d['metadata'] ?? null;
+        if ($raw !== null) {
+            foreach (self::object($raw, 'metadata') as $key => $value) {
+                if ($value !== null && !is_string($value)) {
+                    throw new \UnexpectedValueException("metadata $key is not a string");
+                }
+                $metadata[(string) $key] = (string) $value;
+            }
+        }
+
+        return new WhatsAppEvent(
+            messageId: self::string($d, 'message_id'),
+            deliveryId: self::string($d, 'delivery_id'),
+            providerId: self::string($d, 'provider_id'),
+            mode: self::fullEnumName('WHATS_APP_SEND_MODE_', self::string($d, 'mode')),
+            templateName: self::string($d, 'template_name'),
+            toNumber: self::string($d, 'to_number'),
+            toName: self::string($d, 'to_name'),
+            recipients: self::int($d, 'recipients'),
+            outcome: self::fullEnumName('WHATS_APP_OUTCOME_', self::string($d, 'outcome')),
+            status: self::fullEnumName('WHATS_APP_STATUS_', self::string($d, 'status')),
+            broadcastId: self::string($d, 'broadcast_id'),
+            whatsappMessageId: self::string($d, 'whatsapp_message_id'),
+            attempts: self::int($d, 'attempts'),
+            errorMessage: self::string($d, 'error_message'),
+            metadata: $metadata,
+        );
+    }
+
+    /** @throws \UnexpectedValueException */
+    public static function whatsAppInbound(mixed $data): WhatsAppInbound
+    {
+        $d = self::object($data, 'the data');
+
+        return new WhatsAppInbound(
+            providerId: self::string($d, 'provider_id'),
+            conversationId: self::string($d, 'conversation_id'),
+            messageId: self::string($d, 'message_id'),
+            roomId: self::string($d, 'room_id'),
+            from: self::string($d, 'from'),
+            name: self::string($d, 'name'),
+            type: self::string($d, 'type'),
+            text: self::string($d, 'text'),
+            mediaUrl: self::string($d, 'media_url'),
+            replyBefore: self::unix($d, 'reply_before'),
+            receivedAt: self::unix($d, 'received_at'),
+        );
+    }
+
+    /** @throws \UnexpectedValueException */
+    public static function whatsAppTemplateStatus(mixed $data): WhatsAppTemplateStatus
+    {
+        $d = self::object($data, 'the data');
+
+        return new WhatsAppTemplateStatus(
+            providerId: self::string($d, 'provider_id'),
+            templateId: self::string($d, 'template_id'),
+            name: self::string($d, 'name'),
+            language: self::string($d, 'language'),
+            category: self::string($d, 'category'),
+            status: self::string($d, 'status'),
+        );
+    }
+
     /**
      * A push webhook's short enum spelling (ACCEPTED) as the enum's name
      * (PUSH_OUTCOME_ACCEPTED). The gateway leaves a platform out when there is

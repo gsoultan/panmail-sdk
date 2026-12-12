@@ -11,8 +11,8 @@ import (
 )
 
 // WebhookPayload is the typed data of a webhook delivery: one of *MailEvent,
-// *MailHeld, *MailHoldOutcome, *InboundMail, *PushEvent or
-// *PushProviderHealth. Switch on its type, or on the delivery's Event, which
+// *MailHeld, *MailHoldOutcome, *InboundMail, *PushEvent, *PushProviderHealth,
+// *WhatsAppEvent, *WhatsAppInbound or *WhatsAppTemplateStatus. Switch on its type, or on the delivery's Event, which
 // decides it.
 type WebhookPayload interface {
 	isWebhookPayload()
@@ -205,12 +205,13 @@ type PushEvent struct {
 }
 
 // PushProviderHealth is the payload of TriggerEventProviderUnhealthy and
-// TriggerEventProviderRecovered.
+// TriggerEventProviderRecovered, for a push provider and, despite the name,
+// a WhatsApp one: Channel says which.
 type PushProviderHealth struct {
 	ProviderID   string
 	ProviderName string
 
-	// Channel is "PUSH".
+	// Channel is "PUSH" or "WHATSAPP".
 	Channel string
 
 	// Health is "UNHEALTHY" or "HEALTHY", as of Since.
@@ -279,6 +280,12 @@ func parseVerified(event *WebhookEvent) (*ParsedWebhook, error) {
 		payload, err = decodePushEvent(event.Data)
 	case TriggerEventProviderUnhealthy, TriggerEventProviderRecovered:
 		payload, err = decodePushProviderHealth(event.Data)
+	case TriggerEventWhatsAppAccepted, TriggerEventWhatsAppFailed, TriggerEventWhatsAppStatus:
+		payload, err = decodeWhatsAppEvent(event.Data)
+	case TriggerEventWhatsAppMessageReceived:
+		payload, err = decodeWhatsAppInbound(event.Data)
+	case TriggerEventWhatsAppTemplateStatus:
+		payload, err = decodeWhatsAppTemplateStatus(event.Data)
 	default:
 		return &ParsedWebhook{Webhook: event}, nil
 	}

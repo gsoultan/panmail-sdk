@@ -502,35 +502,37 @@ func TestParseWebhookRefusesAPushInAShapeItCannotRead(t *testing.T) {
 	}
 }
 
-func TestPushConstantsMatchTheSharedFixtures(t *testing.T) {
-	check := func(file string, exported map[string]string) {
-		t.Helper()
-		raw, err := os.ReadFile(filepath.Join("testdata", file))
-		if err != nil {
-			t.Fatalf("reading %s: %v", file, err)
-		}
-		var fixture struct {
-			Constants map[string]string `json:"constants"`
-		}
-		if err := json.Unmarshal(raw, &fixture); err != nil {
-			t.Fatalf("parsing %s: %v", file, err)
-		}
-		for name, want := range fixture.Constants {
-			got, ok := exported[name]
-			if !ok {
-				t.Errorf("%s: the gateway has %s and this client does not", file, name)
-			} else if got != want {
-				t.Errorf("%s: %s = %q, the gateway says %q", file, name, got, want)
-			}
-		}
-		for name := range exported {
-			if _, ok := fixture.Constants[name]; !ok {
-				t.Errorf("%s: this client has %s and the gateway does not", file, name)
-			}
+// checkFixture asserts a client's constants are exactly a generated
+// fixture's: none missing, none extra.
+func checkFixture(t *testing.T, file string, exported map[string]string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", file))
+	if err != nil {
+		t.Fatalf("reading %s: %v", file, err)
+	}
+	var fixture struct {
+		Constants map[string]string `json:"constants"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("parsing %s: %v", file, err)
+	}
+	for name, want := range fixture.Constants {
+		got, ok := exported[name]
+		if !ok {
+			t.Errorf("%s: the gateway has %s and this client does not", file, name)
+		} else if got != want {
+			t.Errorf("%s: %s = %q, the gateway says %q", file, name, got, want)
 		}
 	}
+	for name := range exported {
+		if _, ok := fixture.Constants[name]; !ok {
+			t.Errorf("%s: this client has %s and the gateway does not", file, name)
+		}
+	}
+}
 
-	check("push-outcomes.json", map[string]string{
+func TestPushConstantsMatchTheSharedFixtures(t *testing.T) {
+	checkFixture(t, "push-outcomes.json", map[string]string{
 		"UNSPECIFIED":    string(panmail.PushOutcomeUnspecified),
 		"QUEUED":         string(panmail.PushOutcomeQueued),
 		"ACCEPTED":       string(panmail.PushOutcomeAccepted),
@@ -540,7 +542,7 @@ func TestPushConstantsMatchTheSharedFixtures(t *testing.T) {
 		"FAILED":         string(panmail.PushOutcomeFailed),
 		"PROVIDER_ERROR": string(panmail.PushOutcomeProviderError),
 	})
-	check("push-platforms.json", map[string]string{
+	checkFixture(t, "push-platforms.json", map[string]string{
 		"UNSPECIFIED": string(panmail.PushPlatformUnspecified),
 		"ANDROID":     string(panmail.PushPlatformAndroid),
 		"IOS":         string(panmail.PushPlatformIOS),

@@ -353,6 +353,49 @@ the gateway will not send to it again: delete it where you keep it.
 `PROVIDER_UNHEALTHY` means the provider's credentials keep failing; its pushes
 wait, not fail, until `PROVIDER_RECOVERED`.
 
+## WhatsApp
+
+WhatsApp goes through Qontak (Mekari's WhatsApp Business API), from a WhatsApp
+provider set up in the gateway's console (its Qontak credentials stay on the
+gateway). A business starts a conversation only with an approved template, so a
+send names one and fills its `{{1}}`, `{{2}}`… per number. Sending needs a key
+with **`whatsapp:send`**, and reading one back **`whatsapp:read`**; neither is
+granted by default.
+
+```go
+result, err := client.SendWhatsApp(ctx, panmail.WhatsApp{
+    ProviderID:     providerID,
+    TemplateID:     templateID,
+    IdempotencyKey: "invoice-1042/ready", // required on every send
+    Recipients: []panmail.WhatsAppRecipient{
+        {Number: "6281234567890", Name: "Ana", Values: []string{"Ana", "INV-1042"}},
+    },
+})
+```
+
+```php
+$result = $client->sendWhatsApp(new WhatsApp(
+    providerId: $providerId,
+    templateId: $templateId,
+    idempotencyKey: 'invoice-1042/ready', // required on every send
+    recipients: [new WhatsAppRecipient('6281234567890', 'Ana', ['Ana', 'INV-1042'])],
+));
+```
+
+A direct send (the default) is one Qontak call per number from the gateway's
+queue. `WhatsAppModeBulk` / `WhatsAppMode::BULK` uploads the numbers as one
+contact list and sends a single broadcast, and only a bulk send can be
+scheduled with `SendAt` / `sendAt`. A send comes back queued: whether Qontak
+took it arrives as `WHATSAPP_ACCEPTED` or `WHATSAPP_FAILED`, and what WhatsApp
+did next (sent, delivered, read) as `WHATSAPP_STATUS`, or from
+`WhatsAppMessage` / `whatsAppMessage`. A repeat with the same key returns the
+first send, marked `Duplicate` / `duplicate`.
+
+**Customers write back.** `WHATSAPP_MESSAGE_RECEIVED` decodes to
+`WhatsAppInbound`, with `ReplyBefore`: the end of WhatsApp's 24-hour window, in
+which a free-text reply is allowed (from the console's inbox). Templates,
+providers and the inbox are the console's; the SDKs only send and read sends.
+
 ## Is the gateway ready?
 
 `Ready` / `ready()` asks the gateway's `/readyz`, the same check a load

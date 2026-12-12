@@ -82,8 +82,33 @@ final class TriggerEvent
     public const PUSH_TOKEN_INVALID = 'WEBHOOK_TRIGGER_EVENT_PUSH_TOKEN_INVALID';
 
     /**
-     * A push provider whose credentials keep failing; its pushes are paused,
-     * not failed, until a check passes and PROVIDER_RECOVERED follows.
+     * Qontak took a WhatsApp send: one event per number of a direct send, one
+     * for a whole bulk send. WHATSAPP_STATUS reports what WhatsApp did next.
+     */
+    public const WHATSAPP_ACCEPTED = 'WEBHOOK_TRIGGER_EVENT_WHATSAPP_ACCEPTED';
+
+    /**
+     * Final: Qontak refused the send, the retries ran out, or a bulk send's
+     * contact list failed.
+     */
+    public const WHATSAPP_FAILED = 'WEBHOOK_TRIGGER_EVENT_WHATSAPP_FAILED';
+
+    /** WhatsApp reported one recipient's message sent, delivered, read or failed. */
+    public const WHATSAPP_STATUS = 'WEBHOOK_TRIGGER_EVENT_WHATSAPP_STATUS';
+
+    /**
+     * A customer wrote to one of the tenant's WhatsApp numbers. Free-text
+     * replies are allowed until the payload's replyBefore.
+     */
+    public const WHATSAPP_MESSAGE_RECEIVED = 'WEBHOOK_TRIGGER_EVENT_WHATSAPP_MESSAGE_RECEIVED';
+
+    /** WhatsApp's review of a template: approved or rejected. */
+    public const WHATSAPP_TEMPLATE_STATUS = 'WEBHOOK_TRIGGER_EVENT_WHATSAPP_TEMPLATE_STATUS';
+
+    /**
+     * A push or WhatsApp provider whose credentials keep failing; its sends
+     * are paused, not failed, until a check passes and PROVIDER_RECOVERED
+     * follows. The payload's channel says which.
      */
     public const PROVIDER_UNHEALTHY = 'WEBHOOK_TRIGGER_EVENT_PROVIDER_UNHEALTHY';
     public const PROVIDER_RECOVERED = 'WEBHOOK_TRIGGER_EVENT_PROVIDER_RECOVERED';

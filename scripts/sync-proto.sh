@@ -21,6 +21,8 @@
 # RemoveSuppression's closure, with add, import and list alongside.
 # push.proto is SendPush, ValidatePush and GetPushMessage; the provider,
 # report and dead-token procedures come with it for the same reason.
+# whatsapp.proto is SendWhatsApp and GetWhatsAppMessage; providers, templates,
+# the report and the inbox come with it for the same reason.
 set -euo pipefail
 
 gateway="${1:-}"
@@ -39,7 +41,7 @@ fi
 
 for file in common.proto event.proto email_service.proto webhook.proto \
     email_provider_service.proto email_provider.proto provider_type.proto \
-    event_service.proto suppression_service.proto suppression.proto push.proto; do
+    event_service.proto suppression_service.proto suppression.proto push.proto whatsapp.proto; do
     cp "$source_dir/$file" "$target_dir/$file"
     echo "synced $file"
 done
