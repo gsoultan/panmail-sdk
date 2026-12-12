@@ -57,6 +57,10 @@ Both language packages take their version from the tag, so they are always relea
 ### Changed
 
 - `proto/` is re-synced with the gateway and carries the new fields.
+  `event_service.proto` now has the gateway's `StreamDashboard` stream, and
+  its `PerformanceSample` reports `push_per_second` beside the email rate, so
+  the dashboard can show every channel. Neither SDK calls the stream; it is
+  there for anyone generating their own client.
 
 ### Removed
 
