@@ -15,7 +15,8 @@ final class WhatsAppMode
 
     /**
      * One Qontak broadcast made from the whole list, for thousands of
-     * numbers. Qontak takes one every five minutes per organization.
+     * numbers. Qontak takes one every five minutes per organization. Qontak
+     * providers only: Meta and Twilio refuse it.
      */
     public const BULK = 'WHATS_APP_SEND_MODE_BULK';
 

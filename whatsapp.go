@@ -9,9 +9,10 @@ import (
 	"time"
 )
 
-// The Connect routes for the two WhatsAppService procedures a sender needs.
-// The rest of the service — numbers, templates, the report, the inbox — is
-// the console's, and a sending key is not meant to reach it.
+// The Connect routes for sending and reading a send. Replies and the
+// template list are in whatsapp_inbox.go. The rest of the service —
+// providers, numbers, template submission, the report, the inbox's lists —
+// is the console's, and a sending key is not meant to reach it.
 const (
 	sendWhatsAppProcedure       = "/panmail.v1.WhatsAppService/SendWhatsApp"
 	getWhatsAppMessageProcedure = "/panmail.v1.WhatsAppService/GetWhatsAppMessage"
@@ -43,7 +44,8 @@ const (
 	// within the number's rate limit, with one delivery per number.
 	WhatsAppModeDirect WhatsAppMode = "WHATS_APP_SEND_MODE_DIRECT"
 
-	// WhatsAppModeBulk is one Qontak broadcast made from the whole list,
+	// WhatsAppModeBulk is one Qontak broadcast made from the whole list
+	// (Qontak providers only; Meta and Twilio refuse it),
 	// for thousands of numbers. Qontak takes one every five minutes per
 	// organization.
 	WhatsAppModeBulk WhatsAppMode = "WHATS_APP_SEND_MODE_BULK"
@@ -53,23 +55,24 @@ const (
 	WhatsAppModeUnspecified WhatsAppMode = "WHATS_APP_SEND_MODE_UNSPECIFIED"
 )
 
-// WhatsAppOutcome is whether Qontak took a send to one number.
+// WhatsAppOutcome is whether the provider (Qontak, Meta or Twilio) took a
+// send to one number.
 type WhatsAppOutcome string
 
 const (
 	// WhatsAppOutcomeQueued is every new direct delivery: SendWhatsApp
-	// returns before Qontak is called.
+	// returns before the provider is called.
 	WhatsAppOutcomeQueued WhatsAppOutcome = "WHATS_APP_OUTCOME_QUEUED"
 
-	// WhatsAppOutcomeAccepted is Qontak taking it. What WhatsApp did next is
+	// WhatsAppOutcomeAccepted is the provider taking it. What WhatsApp did next is
 	// the delivery's Status.
 	WhatsAppOutcomeAccepted WhatsAppOutcome = "WHATS_APP_OUTCOME_ACCEPTED"
 
-	// WhatsAppOutcomeRetrying is Qontak busy or unreachable before the
+	// WhatsAppOutcomeRetrying is the provider busy or unreachable before the
 	// request left; it goes again at NextAttemptAt.
 	WhatsAppOutcomeRetrying WhatsAppOutcome = "WHATS_APP_OUTCOME_RETRYING"
 
-	// WhatsAppOutcomeFailed is final: Qontak refused it, the retries ran
+	// WhatsAppOutcomeFailed is final: the provider refused it, the retries ran
 	// out, or the outcome is unknown and the gateway will not risk sending it
 	// twice. ErrorMessage says which.
 	WhatsAppOutcomeFailed WhatsAppOutcome = "WHATS_APP_OUTCOME_FAILED"
@@ -180,7 +183,8 @@ type WhatsAppDelivery struct {
 	// NextAttemptAt is when a queued or retrying delivery is due.
 	NextAttemptAt time.Time
 
-	// BroadcastID is Qontak's; WhatsAppMessageID is WhatsApp's own.
+	// BroadcastID is the provider's id for the send (a Qontak broadcast, a
+	// Meta wamid or a Twilio message SID); WhatsAppMessageID is WhatsApp's own.
 	BroadcastID       string
 	WhatsAppMessageID string
 
@@ -235,7 +239,7 @@ type WhatsAppResult struct {
 //
 // The key needs the whatsapp:send scope. An error is a refusal — see
 // IdempotencyKeyConflictError and AuthError; anything else keeps its code as
-// an *APIError (the send never calls Qontak inline, so a failed_precondition
+// an *APIError (the send never calls the provider inline, so a failed_precondition
 // is never a suppressed recipient) — or the transport error
 // underneath. A send whose outcome is unknown is asked again only when the
 // client was built with WithTransportRetries; every send carries a key, so

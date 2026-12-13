@@ -27,7 +27,7 @@ type WhatsAppEvent struct {
 	// Recipients is a bulk send's number of recipients.
 	Recipients int
 
-	// Outcome is whether Qontak took it; Status what WhatsApp reported
+	// Outcome is whether the provider took it; Status what WhatsApp reported
 	// next, WhatsAppStatusUnspecified until it has.
 	Outcome WhatsAppOutcome
 	Status  WhatsAppStatus

@@ -11,11 +11,12 @@ import (
 	"time"
 )
 
-// The Connect routes for the two PushService procedures a sender needs. The
+// The Connect routes for the three PushService procedures a sender needs. The
 // rest of the service — providers, the report, invalid tokens, retries — is
 // the console's, and a sending key is not meant to reach it.
 const (
 	sendPushProcedure       = "/panmail.v1.PushService/SendPush"
+	validatePushProcedure   = "/panmail.v1.PushService/ValidatePush"
 	getPushMessageProcedure = "/panmail.v1.PushService/GetPushMessage"
 )
 
@@ -26,6 +27,7 @@ const maxPushIdempotencyKeyLength = 200
 
 var (
 	sendPushCall       = call{procedure: sendPushProcedure, what: "the push", classify: classifyPush}
+	validatePushCall   = call{procedure: validatePushProcedure, what: "validating the push", classify: classify}
 	getPushMessageCall = call{procedure: getPushMessageProcedure, what: "reading the push", classify: classify}
 )
 
@@ -252,6 +254,44 @@ func (c *Client) SendPush(ctx context.Context, push Push) (PushResult, error) {
 		}
 		if sleepErr := sleep(ctx, transportBackoff(retries)); sleepErr != nil {
 			return PushResult{}, errors.Join(err, sleepErr)
+		}
+		retries++
+	}
+}
+
+// ValidatePush asks FCM to check a push without delivering it (FCM's
+// validate_only), and answers with each target's outcome: an accepted one
+// would have gone, a failed one carries FCM's ErrorCode. Nothing is stored
+// and the key is ignored, except that tokens FCM reports as dead are
+// recorded as dead, as a real send would. The key needs the push:send scope.
+//
+// The push is checked here as SendPush checks it, so it needs an
+// idempotency key even though the gateway ignores it. Validating changes no
+// delivery, so a transport failure is asked again when the client was built
+// with WithTransportRetries.
+func (c *Client) ValidatePush(ctx context.Context, push Push) ([]PushDelivery, error) {
+	req, err := push.request()
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(map[string]any{"push": req})
+	if err != nil {
+		return nil, fmt.Errorf("panmail: encoding the push failed: %w", err)
+	}
+	retries := 0
+	for {
+		var decoded struct {
+			Deliveries []pushDeliveryWire `json:"deliveries"`
+		}
+		err := c.post(ctx, validatePushCall, body, &decoded)
+		if err == nil {
+			return deliveriesFromWire(decoded.Deliveries), nil
+		}
+		if retries >= c.opts.transportRetries || ctx.Err() != nil || !unknownOutcome(err) {
+			return nil, err
+		}
+		if sleepErr := sleep(ctx, transportBackoff(retries)); sleepErr != nil {
+			return nil, errors.Join(err, sleepErr)
 		}
 		retries++
 	}
