@@ -400,6 +400,10 @@ func TestTriggerEventConstantsMatchTheSharedFixture(t *testing.T) {
 		"WHATSAPP_STATUS":           panmail.TriggerEventWhatsAppStatus,
 		"WHATSAPP_MESSAGE_RECEIVED": panmail.TriggerEventWhatsAppMessageReceived,
 		"WHATSAPP_TEMPLATE_STATUS":  panmail.TriggerEventWhatsAppTemplateStatus,
+		"TELEGRAM_SENT":             panmail.TriggerEventTelegramSent,
+		"TELEGRAM_FAILED":           panmail.TriggerEventTelegramFailed,
+		"TELEGRAM_MESSAGE_RECEIVED": panmail.TriggerEventTelegramMessageReceived,
+		"TELEGRAM_CHAT_STATUS":      panmail.TriggerEventTelegramChatStatus,
 	}
 
 	for name, want := range fixture.Constants {

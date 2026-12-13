@@ -186,6 +186,10 @@ final class Webhook
                 TriggerEvent::WHATSAPP_STATUS => WebhookData::whatsAppEvent($webhook->data),
                 TriggerEvent::WHATSAPP_MESSAGE_RECEIVED => WebhookData::whatsAppInbound($webhook->data),
                 TriggerEvent::WHATSAPP_TEMPLATE_STATUS => WebhookData::whatsAppTemplateStatus($webhook->data),
+                TriggerEvent::TELEGRAM_SENT,
+                TriggerEvent::TELEGRAM_FAILED => WebhookData::telegramEvent($webhook->data),
+                TriggerEvent::TELEGRAM_MESSAGE_RECEIVED => WebhookData::telegramInbound($webhook->data),
+                TriggerEvent::TELEGRAM_CHAT_STATUS => WebhookData::telegramChatStatus($webhook->data),
                 default => null,
             };
         } catch (\UnexpectedValueException $e) {

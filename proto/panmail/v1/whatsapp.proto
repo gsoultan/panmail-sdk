@@ -6,13 +6,15 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/gsoultan/panmail/api/panmail/v1;panmailv1";
 
-// WhatsAppService sends WhatsApp messages through Qontak (Mekari's WhatsApp
-// Business API) and keeps the conversations customers start.
+// WhatsAppService sends WhatsApp messages through a WhatsApp Business API
+// provider and keeps the conversations customers start. Three APIs are
+// supported: Qontak (Mekari), Meta's own Cloud API, and Twilio.
 //
-// A provider is one set of Mekari API credentials and one WhatsApp number of
-// that Qontak organization. Outside a conversation WhatsApp takes only
-// approved templates; inside one, for 24 hours after the customer's last
-// message, free text and media too.
+// A provider is one set of API credentials and one WhatsApp number of that
+// account. Outside a conversation WhatsApp takes only approved templates;
+// inside one, for 24 hours after the customer's last message, free text and
+// media too. Broadcasts to a contact list (BULK sends) go through Qontak
+// only.
 service WhatsAppService {
   // DiscoverWhatsAppNumbers lists the WhatsApp numbers a set of credentials
   // can send from, before a provider is saved (or, with provider_id, for a
@@ -23,17 +25,21 @@ service WhatsAppService {
   rpc CreateWhatsAppProvider(CreateWhatsAppProviderRequest) returns (CreateWhatsAppProviderResponse);
   rpc UpdateWhatsAppProvider(UpdateWhatsAppProviderRequest) returns (UpdateWhatsAppProviderResponse);
   rpc DeleteWhatsAppProvider(DeleteWhatsAppProviderRequest) returns (DeleteWhatsAppProviderResponse);
-  // VerifyWhatsAppProvider checks the credentials and the number with Qontak.
+  // VerifyWhatsAppProvider checks the credentials and the number with the
+  // provider's API.
   rpc VerifyWhatsAppProvider(VerifyWhatsAppProviderRequest) returns (VerifyWhatsAppProviderResponse);
-  // ConnectWhatsAppWebhooks points the Qontak organization's webhooks at
-  // Panmail, so incoming messages, delivery statuses and template reviews
-  // arrive. Qontak keeps one webhook URL per organization: this replaces
-  // whatever URL was set before.
+  // ConnectWhatsAppWebhooks gives the provider a webhook URL under a new
+  // secret, so incoming messages, delivery statuses and template reviews
+  // arrive. For Qontak it points the organization's webhooks at Panmail
+  // (Qontak keeps one URL per organization: this replaces whatever was set
+  // before). For Meta and Twilio the answer carries the URL, and Meta's
+  // verify token, to paste into their consoles.
   rpc ConnectWhatsAppWebhooks(ConnectWhatsAppWebhooksRequest) returns (ConnectWhatsAppWebhooksResponse);
 
-  // ListWhatsAppTemplates reads the templates Panmail last copied from Qontak.
+  // ListWhatsAppTemplates reads the templates Panmail last copied from the
+  // provider's API.
   rpc ListWhatsAppTemplates(ListWhatsAppTemplatesRequest) returns (ListWhatsAppTemplatesResponse);
-  // SyncWhatsAppTemplates copies the provider's templates from Qontak again.
+  // SyncWhatsAppTemplates copies the provider's templates from its API again.
   rpc SyncWhatsAppTemplates(SyncWhatsAppTemplatesRequest) returns (SyncWhatsAppTemplatesResponse);
   // CreateWhatsAppTemplate submits a template for Meta's review.
   rpc CreateWhatsAppTemplate(CreateWhatsAppTemplateRequest) returns (CreateWhatsAppTemplateResponse);
@@ -50,28 +56,43 @@ service WhatsAppService {
 
   rpc ListWhatsAppConversations(ListWhatsAppConversationsRequest) returns (ListWhatsAppConversationsResponse);
   rpc ListWhatsAppChatMessages(ListWhatsAppChatMessagesRequest) returns (ListWhatsAppChatMessagesResponse);
+  // GetWhatsAppHistory is everything exchanged with one customer number,
+  // newest first: the conversation's messages, readable after the 24-hour
+  // window closes, and every template sent to it, whether or not the
+  // customer wrote back. provider_id narrows it to one of your numbers.
+  rpc GetWhatsAppHistory(GetWhatsAppHistoryRequest) returns (GetWhatsAppHistoryResponse);
+  // SearchWhatsAppMessages finds chat messages by words in their text, or by
+  // part of the customer's name or number, newest first, across every
+  // conversation (or one number of yours, with provider_id).
+  rpc SearchWhatsAppMessages(SearchWhatsAppMessagesRequest) returns (SearchWhatsAppMessagesResponse);
   // ReplyWhatsApp sends free text or media into a conversation. It is
   // refused once 24 hours have passed since the customer's last message:
   // send a template then.
   rpc ReplyWhatsApp(ReplyWhatsAppRequest) returns (ReplyWhatsAppResponse);
   rpc MarkWhatsAppConversationRead(MarkWhatsAppConversationReadRequest) returns (MarkWhatsAppConversationReadResponse);
+  // UploadWhatsAppMedia stores a file on a Qontak provider's storage and
+  // returns the URL a send's media header or a reply then names. Qontak sends
+  // media only from there; a link given to a send or a reply is uploaded the
+  // same way by the gateway. Meta and Twilio fetch a public link themselves,
+  // so for them this is failed_precondition.
+  rpc UploadWhatsAppMedia(UploadWhatsAppMediaRequest) returns (UploadWhatsAppMediaResponse);
 }
 
-// WhatsAppOutcome is Panmail's side of a send: did Qontak take it.
+// WhatsAppOutcome is Panmail's side of a send: did the provider take it.
 enum WhatsAppOutcome {
   WHATS_APP_OUTCOME_UNSPECIFIED = 0;
   // Waiting for its turn (or, in a bulk send, for the broadcast).
   WHATS_APP_OUTCOME_QUEUED = 1;
-  // Qontak accepted it. What WhatsApp did next is in WhatsAppStatus.
+  // The provider accepted it. What WhatsApp did next is in WhatsAppStatus.
   WHATS_APP_OUTCOME_ACCEPTED = 2;
   // A temporary error; another attempt is scheduled.
   WHATS_APP_OUTCOME_RETRYING = 3;
-  // It will not be sent: Qontak refused it, retries ran out, or the answer
+  // It will not be sent: the provider refused it, retries ran out, or the answer
   // never came and sending again could deliver it twice.
   WHATS_APP_OUTCOME_FAILED = 4;
 }
 
-// WhatsAppStatus is WhatsApp's side, as Qontak's webhooks report it. It only
+// WhatsAppStatus is WhatsApp's side, as the provider's webhooks report it. It only
 // moves forward.
 enum WhatsAppStatus {
   WHATS_APP_STATUS_UNSPECIFIED = 0;
@@ -84,12 +105,13 @@ enum WhatsAppStatus {
 
 enum WhatsAppSendMode {
   WHATS_APP_SEND_MODE_UNSPECIFIED = 0;
-  // One Qontak direct send per recipient, queued in Panmail and paced to the
+  // One direct send per recipient, queued in Panmail and paced to the
   // provider's rate. Each recipient has its own retries. The default.
   WHATS_APP_SEND_MODE_DIRECT = 1;
   // One Qontak broadcast: Panmail uploads the recipients as a contact list
   // and Qontak sends. For large lists; Qontak allows one upload per five
-  // minutes per organization, so a bulk send can wait its turn.
+  // minutes per organization, so a bulk send can wait its turn. Qontak
+  // providers only.
   WHATS_APP_SEND_MODE_BULK = 2;
 }
 
@@ -107,40 +129,67 @@ enum WhatsAppDirection {
   WHATS_APP_DIRECTION_OUTBOUND = 2;
 }
 
+// WhatsAppProviderKind is the WhatsApp Business API a provider goes through.
+enum WhatsAppProviderKind {
+  // Read as QONTAK, which every provider was before there was a choice.
+  WHATS_APP_PROVIDER_KIND_UNSPECIFIED = 0;
+  // Qontak (Mekari). client_id and client_secret are Mekari HMAC
+  // credentials; channel_integration_id is the Qontak channel integration.
+  WHATS_APP_PROVIDER_KIND_QONTAK = 1;
+  // Meta's WhatsApp Cloud API. client_id is the WhatsApp Business Account
+  // id, client_secret a system user's access token, signing_secret the
+  // app's secret, and channel_integration_id the phone number id.
+  WHATS_APP_PROVIDER_KIND_META = 2;
+  // Twilio. client_id is the Account SID, client_secret the auth token, and
+  // channel_integration_id the WhatsApp sender number. Templates are
+  // Content templates, sent by their Content SID.
+  WHATS_APP_PROVIDER_KIND_TWILIO = 3;
+}
+
 enum WhatsAppProviderHealth {
   WHATS_APP_PROVIDER_HEALTH_UNSPECIFIED = 0;
   WHATS_APP_PROVIDER_HEALTH_HEALTHY = 1;
-  // Qontak refused the credentials. Sends wait and retry.
+  // The API refused the credentials. Sends wait and retry.
   WHATS_APP_PROVIDER_HEALTH_UNHEALTHY = 2;
 }
 
-// WhatsAppNumber is a WhatsApp channel integration of a Qontak organization.
+// WhatsAppNumber is a WhatsApp number an account can send from.
 message WhatsAppNumber {
+  // What the provider's channel_integration_id takes for this number: the
+  // Qontak channel integration, or Meta's phone number id.
   string channel_integration_id = 1;
   string phone_number = 2;
   string account_name = 3;
   // On the WhatsApp Cloud API rather than the older on-premises API. Panmail
-  // picks the matching Qontak endpoints itself.
+  // picks the matching Qontak endpoints itself. Always true for Meta.
   bool cloud = 4;
 }
 
 message WhatsAppProvider {
   string id = 1;
   string name = 2;
+  // Set on create; it cannot change. See WhatsAppProviderKind for what the
+  // credential fields hold for each.
+  WhatsAppProviderKind kind = 19;
   string client_id = 3;
   // Write-only: never returned. Required on create; empty on update keeps
   // the stored one. Encrypted at rest.
   string client_secret = 4;
-  // Empty for Mekari's gateway, https://api.mekari.com/qontak/chat/v1.
+  // Write-only, Meta only: the app secret that signs Meta's webhooks.
+  // Required on create; empty on update keeps the stored one. Encrypted at
+  // rest.
+  string signing_secret = 20;
+  // Qontak only. Empty for Mekari's gateway,
+  // https://api.mekari.com/qontak/chat/v1.
   string base_url = 5;
 
   string channel_integration_id = 6;
-  // Output only, read from Qontak.
+  // Output only, read from the provider's API.
   string phone_number = 7;
   string account_name = 8;
   bool cloud = 9;
 
-  // Most direct sends per minute. Zero means Qontak's 100.
+  // Most direct sends per minute. Zero means 100.
   int32 rate_limit_per_minute = 10;
 
   // Output only. Set once ConnectWhatsAppWebhooks succeeded.
@@ -156,8 +205,10 @@ message WhatsAppProvider {
 }
 
 message DiscoverWhatsAppNumbersRequest {
-  // Either a saved provider, or credentials to try.
+  // Either a saved provider, or credentials to try. Twilio lists no
+  // numbers: its sender is typed in.
   string provider_id = 1;
+  WhatsAppProviderKind kind = 5;
   string client_id = 2;
   string client_secret = 3;
   string base_url = 4;
@@ -219,6 +270,14 @@ message ConnectWhatsAppWebhooksRequest {
 
 message ConnectWhatsAppWebhooksResponse {
   WhatsAppProvider provider = 1;
+  // The webhook URL, with its secret. Shown once: Panmail keeps only a
+  // hash. Paste it into Meta's or Twilio's console; Qontak was told it.
+  string webhook_url = 2;
+  // Meta only: the verify token its console asks for with the URL.
+  string verify_token = 3;
+  // Twilio only: where statuses are reported. Panmail names it on each
+  // message, so it needs no setting.
+  string status_url = 4;
 }
 
 message WhatsAppTemplate {
@@ -230,7 +289,7 @@ message WhatsAppTemplate {
   // APPROVED, PENDING, REJECTED, ... as Meta reports it.
   string status = 6;
   string body = 7;
-  // As Qontak sent them, JSON.
+  // As the provider's API gave them, JSON.
   string header_json = 8;
   string footer = 9;
   string buttons_json = 10;
@@ -487,7 +546,7 @@ message ReplyWhatsAppRequest {
   string type = 2;
   // The message, or a media caption.
   string text = 3;
-  // For media: a public https URL Qontak can fetch.
+  // For media: a public https URL the provider can fetch.
   string media_url = 4;
 }
 
@@ -500,3 +559,75 @@ message MarkWhatsAppConversationReadRequest {
 }
 
 message MarkWhatsAppConversationReadResponse {}
+
+message UploadWhatsAppMediaRequest {
+  string provider_id = 1;
+  // The file's name as the customer sees it, such as invoice.pdf.
+  string file_name = 2;
+  // The file, at most 40 MiB through this call.
+  bytes content = 3;
+}
+
+message UploadWhatsAppMediaResponse {
+  string url = 1;
+}
+
+message GetWhatsAppHistoryRequest {
+  // Empty is every WhatsApp number of the tenant.
+  string provider_id = 1;
+  // The customer's number, in international form.
+  string number = 2;
+  // Keeps only the messages whose text or template name holds these words.
+  string query = 3;
+}
+
+// WhatsAppHistoryItem is one message to or from a customer: a chat message
+// (theirs, or a reply) or a template delivery.
+message WhatsAppHistoryItem {
+  string id = 1;
+  // Which of your numbers it went through.
+  string provider_id = 2;
+  // Set for a chat message.
+  string conversation_id = 3;
+  // Set for a template delivery: the send it belongs to.
+  string message_id = 4;
+  WhatsAppDirection direction = 5;
+  // text, image, document, audio, video, or template.
+  string type = 6;
+  // A template's body, with its values while the delivery is in flight.
+  string text = 7;
+  string media_url = 8;
+  string template_name = 9;
+  // A template delivery's outcome; unspecified for a chat message.
+  WhatsAppOutcome outcome = 10;
+  WhatsAppStatus status = 11;
+  string error_message = 12;
+  google.protobuf.Timestamp created_at = 13;
+}
+
+message GetWhatsAppHistoryResponse {
+  string number = 1;
+  string customer_name = 2;
+  // The conversations with this number, one per number of yours it wrote to.
+  repeated WhatsAppConversation conversations = 3;
+  repeated WhatsAppHistoryItem items = 4;
+}
+
+message SearchWhatsAppMessagesRequest {
+  // Empty is every WhatsApp number of the tenant.
+  string provider_id = 1;
+  // Words of a message, or part of a customer's name or number. 2 to 100
+  // bytes.
+  string query = 2;
+  // 1 to 100; 0 means 50.
+  int32 page_size = 3;
+}
+
+message WhatsAppSearchHit {
+  WhatsAppChatMessage message = 1;
+  WhatsAppConversation conversation = 2;
+}
+
+message SearchWhatsAppMessagesResponse {
+  repeated WhatsAppSearchHit hits = 1;
+}

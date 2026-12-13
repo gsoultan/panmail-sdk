@@ -105,10 +105,22 @@ final class TriggerEvent
     /** WhatsApp's review of a template: approved or rejected. */
     public const WHATSAPP_TEMPLATE_STATUS = 'WEBHOOK_TRIGGER_EVENT_WHATSAPP_TEMPLATE_STATUS';
 
+    /** Telegram took a send for one chat. Bots get no delivery or read receipts, so nothing follows it. */
+    public const TELEGRAM_SENT = 'WEBHOOK_TRIGGER_EVENT_TELEGRAM_SENT';
+
+    /** Final for one chat: the payload's failure says why — blocked, chat not found, retries run out…. */
+    public const TELEGRAM_FAILED = 'WEBHOOK_TRIGGER_EVENT_TELEGRAM_FAILED';
+
+    /** Someone wrote to one of the tenant's bots, edited what they wrote, or pressed an inline button. */
+    public const TELEGRAM_MESSAGE_RECEIVED = 'WEBHOOK_TRIGGER_EVENT_TELEGRAM_MESSAGE_RECEIVED';
+
+    /** The bot's standing in a chat changed: blocked or restarted, added to or removed from a group. */
+    public const TELEGRAM_CHAT_STATUS = 'WEBHOOK_TRIGGER_EVENT_TELEGRAM_CHAT_STATUS';
+
     /**
-     * A push or WhatsApp provider whose credentials keep failing; its sends
-     * are paused, not failed, until a check passes and PROVIDER_RECOVERED
-     * follows. The payload's channel says which.
+     * A push or WhatsApp provider, or a Telegram bot, whose credentials keep
+     * failing; its sends are paused, not failed, until a check passes and
+     * PROVIDER_RECOVERED follows. The payload's channel says which.
      */
     public const PROVIDER_UNHEALTHY = 'WEBHOOK_TRIGGER_EVENT_PROVIDER_UNHEALTHY';
     public const PROVIDER_RECOVERED = 'WEBHOOK_TRIGGER_EVENT_PROVIDER_RECOVERED';

@@ -396,6 +396,51 @@ first send, marked `Duplicate` / `duplicate`.
 which a free-text reply is allowed (from the console's inbox). Templates,
 providers and the inbox are the console's; the SDKs only send and read sends.
 
+## Telegram
+
+Telegram goes through the Telegram Bot API, from a bot set up in the gateway's
+console with its @BotFather token (the token stays on the gateway). A bot
+writes to people who pressed Start on it, groups it is in, and channels it
+admins. Sending needs a key with **`telegram:send`**, and reading one back
+**`telegram:read`**; neither is granted by default.
+
+```go
+result, err := client.SendTelegram(ctx, panmail.Telegram{
+    BotID:          botID,
+    IdempotencyKey: "order-1042/shipped", // required on every send
+    Recipients:     []panmail.TelegramRecipient{{ChatID: "123456789", Name: "Ana"}, {ChatID: "@acme_news"}},
+    Text:           "Your order A-1042 has shipped.",
+    Buttons: [][]panmail.TelegramButton{{
+        {Text: "Track", URL: "https://acme.example/t/1042"},
+        {Text: "Help", CallbackData: "help:1042"},
+    }},
+})
+```
+
+```php
+$result = $client->sendTelegram(new Telegram(
+    botId: $botId,
+    idempotencyKey: 'order-1042/shipped', // required on every send
+    recipients: [new TelegramRecipient('123456789', 'Ana'), new TelegramRecipient('@acme_news')],
+    text: 'Your order A-1042 has shipped.',
+    buttons: [[new TelegramButton('Track', url: 'https://acme.example/t/1042'), new TelegramButton('Help', callbackData: 'help:1042')]],
+));
+```
+
+A file is a `Type` / `type` other than text with a `MediaURL` / `mediaUrl`, or
+a `MediaID` / `mediaId` from `UploadTelegramMedia` / `uploadTelegramMedia`
+(up to 35 MB, sent to Telegram once however many chats). A send comes back
+queued; each chat's `TELEGRAM_SENT` or `TELEGRAM_FAILED` follows, with a
+`Failure` / `failure` such as `BLOCKED`. Bots get no delivery or read receipts,
+so sent is the last good state.
+
+**People write back.** `TELEGRAM_MESSAGE_RECEIVED` decodes to
+`TelegramInbound`: a message, an edit, or a button press (`Type` `callback`,
+with its `CallbackData`). `TELEGRAM_CHAT_STATUS` decodes to
+`TelegramChatStatus`, `Blocked` when the person blocked the bot or a group
+removed it. Bots and the inbox are the console's; the SDKs send, upload and
+read sends.
+
 ## Is the gateway ready?
 
 `Ready` / `ready()` asks the gateway's `/readyz`, the same check a load

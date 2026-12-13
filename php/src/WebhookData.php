@@ -240,6 +240,86 @@ final class WebhookData
     }
 
     /** @throws \UnexpectedValueException */
+    public static function telegramEvent(mixed $data): TelegramEvent
+    {
+        $d = self::object($data, 'the data');
+
+        $metadata = [];
+        $raw = $d['metadata'] ?? null;
+        if ($raw !== null) {
+            foreach (self::object($raw, 'metadata') as $key => $value) {
+                if ($value !== null && !is_string($value)) {
+                    throw new \UnexpectedValueException("metadata $key is not a string");
+                }
+                $metadata[(string) $key] = (string) $value;
+            }
+        }
+
+        return new TelegramEvent(
+            messageId: self::string($d, 'message_id'),
+            deliveryId: self::string($d, 'delivery_id'),
+            botId: self::string($d, 'bot_id'),
+            chatId: self::string($d, 'chat_id'),
+            chatName: self::string($d, 'chat_name'),
+            type: self::string($d, 'type'),
+            outcome: self::fullEnumName('TELEGRAM_OUTCOME_', self::string($d, 'outcome')),
+            failure: self::fullEnumName('TELEGRAM_FAILURE_', self::string($d, 'failure')),
+            telegramMessageId: self::int($d, 'telegram_message_id'),
+            attempts: self::int($d, 'attempts'),
+            errorMessage: self::string($d, 'error_message'),
+            metadata: $metadata,
+        );
+    }
+
+    /** @throws \UnexpectedValueException */
+    public static function telegramInbound(mixed $data): TelegramInbound
+    {
+        $d = self::object($data, 'the data');
+
+        return new TelegramInbound(
+            botId: self::string($d, 'bot_id'),
+            conversationId: self::string($d, 'conversation_id'),
+            messageId: self::string($d, 'message_id'),
+            chatId: self::string($d, 'chat_id'),
+            chatType: self::string($d, 'chat_type'),
+            chatTitle: self::string($d, 'chat_title'),
+            fromId: self::int($d, 'from_id'),
+            fromName: self::string($d, 'from_name'),
+            fromUsername: self::string($d, 'from_username'),
+            type: self::string($d, 'type'),
+            text: self::string($d, 'text'),
+            callbackData: self::string($d, 'callback_data'),
+            telegramMessageId: self::int($d, 'telegram_message_id'),
+            replyToMessageId: self::int($d, 'reply_to_message_id'),
+            hasFile: self::bool($d, 'has_file'),
+            fileName: self::string($d, 'file_name'),
+            mimeType: self::string($d, 'mime_type'),
+            edited: self::bool($d, 'edited'),
+            receivedAt: self::unix($d, 'received_at'),
+        );
+    }
+
+    /** @throws \UnexpectedValueException */
+    public static function telegramChatStatus(mixed $data): TelegramChatStatus
+    {
+        $d = self::object($data, 'the data');
+
+        return new TelegramChatStatus(
+            botId: self::string($d, 'bot_id'),
+            conversationId: self::string($d, 'conversation_id'),
+            chatId: self::string($d, 'chat_id'),
+            chatType: self::string($d, 'chat_type'),
+            chatTitle: self::string($d, 'chat_title'),
+            oldStatus: self::string($d, 'old_status'),
+            newStatus: self::string($d, 'new_status'),
+            blocked: self::bool($d, 'blocked'),
+            byId: self::int($d, 'by_id'),
+            byName: self::string($d, 'by_name'),
+            changedAt: self::unix($d, 'changed_at'),
+        );
+    }
+
+    /** @throws \UnexpectedValueException */
     public static function whatsAppInbound(mixed $data): WhatsAppInbound
     {
         $d = self::object($data, 'the data');
@@ -334,6 +414,21 @@ final class WebhookData
     }
 
     /** @param array<mixed> $d */
+    private static function bool(array $d, string $key): bool
+    {
+        $value = $d[$key] ?? null;
+        if ($value !== null && !is_bool($value)) {
+            throw new \UnexpectedValueException("$key is not true or false");
+        }
+
+        return $value === true;
+    }
+
+    /**
+     * @param array<mixed> $d
+     *
+     * @throws \UnexpectedValueException
+     */
     private static function int(array $d, string $key): int
     {
         $value = $d[$key] ?? null;

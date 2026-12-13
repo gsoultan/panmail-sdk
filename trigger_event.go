@@ -90,10 +90,27 @@ const (
 	// approved or rejected.
 	TriggerEventWhatsAppTemplateStatus TriggerEvent = "WEBHOOK_TRIGGER_EVENT_WHATSAPP_TEMPLATE_STATUS"
 
-	// TriggerEventProviderUnhealthy is a push or WhatsApp provider whose
-	// credentials keep failing; its sends are paused, not failed, until a
-	// check passes and TriggerEventProviderRecovered follows. The payload's
-	// Channel says which.
+	// TriggerEventTelegramSent is Telegram taking a send for one chat. Bots
+	// get no delivery or read receipts, so nothing follows it.
+	TriggerEventTelegramSent TriggerEvent = "WEBHOOK_TRIGGER_EVENT_TELEGRAM_SENT"
+
+	// TriggerEventTelegramFailed is final for one chat: the payload's Failure
+	// says why — blocked, chat not found, retries run out….
+	TriggerEventTelegramFailed TriggerEvent = "WEBHOOK_TRIGGER_EVENT_TELEGRAM_FAILED"
+
+	// TriggerEventTelegramMessageReceived is someone writing to one of the
+	// tenant's bots, editing what they wrote, or pressing an inline button.
+	TriggerEventTelegramMessageReceived TriggerEvent = "WEBHOOK_TRIGGER_EVENT_TELEGRAM_MESSAGE_RECEIVED"
+
+	// TriggerEventTelegramChatStatus is the bot's standing in a chat
+	// changing: blocked or restarted by a person, added to or removed from a
+	// group.
+	TriggerEventTelegramChatStatus TriggerEvent = "WEBHOOK_TRIGGER_EVENT_TELEGRAM_CHAT_STATUS"
+
+	// TriggerEventProviderUnhealthy is a push or WhatsApp provider, or a
+	// Telegram bot, whose credentials keep failing; its sends are paused, not
+	// failed, until a check passes and TriggerEventProviderRecovered follows.
+	// The payload's Channel says which.
 	TriggerEventProviderUnhealthy TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PROVIDER_UNHEALTHY"
 	TriggerEventProviderRecovered TriggerEvent = "WEBHOOK_TRIGGER_EVENT_PROVIDER_RECOVERED"
 
