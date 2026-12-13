@@ -348,6 +348,11 @@ with one delivery per target, queued: what became of each arrives later as a
 key returns the first send, marked `Duplicate` / `duplicate`. Pictures and
 sounds are URLs the device fetches, never bytes in the request.
 
+**Check before you send.** `ValidatePush` / `validatePush` takes the same push
+and asks FCM to check it without delivering anything (FCM's `validate_only`).
+It returns one delivery per target, accepted or failed with FCM's error code;
+nothing is stored. It needs `push:send`, like a send.
+
 **Act on `PUSH_TOKEN_INVALID`.** Its `PushEvent` carries the whole token, and
 the gateway will not send to it again: delete it where you keep it.
 `PROVIDER_UNHEALTHY` means the provider's credentials keep failing; its pushes
@@ -391,10 +396,32 @@ did next (sent, delivered, read) as `WHATSAPP_STATUS`, or from
 `WhatsAppMessage` / `whatsAppMessage`. A repeat with the same key returns the
 first send, marked `Duplicate` / `duplicate`.
 
+**Finding a template.** `WhatsAppTemplates` / `whatsAppTemplates` lists a
+provider's templates as the gateway last synced them, with each one's status
+(only `APPROVED` can be sent) and how many `{{n}}` values its body takes. It
+needs `whatsapp:read`.
+
 **Customers write back.** `WHATSAPP_MESSAGE_RECEIVED` decodes to
 `WhatsAppInbound`, with `ReplyBefore`: the end of WhatsApp's 24-hour window, in
-which a free-text reply is allowed (from the console's inbox). Templates,
-providers and the inbox are the console's; the SDKs only send and read sends.
+which a free message is allowed. Answer it with `ReplyWhatsApp` /
+`replyWhatsApp`, through whichever provider the conversation came in on:
+
+```go
+msg, err := client.ReplyWhatsApp(ctx, panmail.WhatsAppReply{
+    ConversationID: inbound.ConversationID,
+    Text:           "It ships tomorrow.",
+})
+```
+
+```php
+$message = $client->replyWhatsApp(new WhatsAppReply($inbound->conversationId, 'It ships tomorrow.'));
+```
+
+A reply is text, or an image, document, audio or video from a public https URL
+(`Type` / `type` with `MediaURL` / `mediaUrl`). After the window has closed the
+gateway refuses it with `failed_precondition`; send a template instead. A reply
+has no idempotency key, so it is never retried. It needs `whatsapp:send`.
+Providers, numbers and template submission stay in the console.
 
 ## Is the gateway ready?
 

@@ -126,9 +126,12 @@ final class Client
      * error envelope.
      */
     private const SEND_PUSH_PROCEDURE = '/panmail.v1.PushService/SendPush';
+    private const VALIDATE_PUSH_PROCEDURE = '/panmail.v1.PushService/ValidatePush';
     private const GET_PUSH_MESSAGE_PROCEDURE = '/panmail.v1.PushService/GetPushMessage';
     private const SEND_WHATSAPP_PROCEDURE = '/panmail.v1.WhatsAppService/SendWhatsApp';
     private const GET_WHATSAPP_MESSAGE_PROCEDURE = '/panmail.v1.WhatsAppService/GetWhatsAppMessage';
+    private const REPLY_WHATSAPP_PROCEDURE = '/panmail.v1.WhatsAppService/ReplyWhatsApp';
+    private const LIST_WHATSAPP_TEMPLATES_PROCEDURE = '/panmail.v1.WhatsAppService/ListWhatsAppTemplates';
 
     private const READY_PATH = '/readyz';
 
@@ -333,6 +336,50 @@ final class Client
     }
 
     /**
+     * Asks FCM to check a push without delivering it (FCM's validate_only),
+     * and returns each target's outcome: an accepted one would have gone, a
+     * failed one carries FCM's errorCode. Nothing is stored and the key is
+     * ignored, except that tokens FCM reports as dead are recorded as dead, as
+     * a real send would. The key needs the push:send scope.
+     *
+     * The push is checked here as sendPush() checks it, so it needs an
+     * idempotency key even though the gateway ignores it. Validating changes no
+     * delivery, so an unknown outcome is asked again with the transportRetries
+     * option.
+     *
+     * @return list<PushDelivery>
+     *
+     * @throws InvalidMessageException what the gateway would refuse, or a push that cannot be encoded
+     * @throws AuthException           the key was missing, rejected, or lacks push:send
+     * @throws ApiException            any other refusal
+     * @throws TransportException      the request did not complete
+     */
+    public function validatePush(Push $push): array
+    {
+        $body = self::encodeRequest(['push' => $push->toArray()], 'the push');
+
+        $retries = 0;
+        for (;;) {
+            try {
+                $decoded = $this->exchange(
+                    self::VALIDATE_PUSH_PROCEDURE,
+                    $body,
+                    $this->classifyPush(...),
+                    'a push validation'
+                );
+
+                return self::pushDeliveries($decoded['deliveries'] ?? []);
+            } catch (UnknownOutcome $unknown) {
+                if ($retries >= $this->transportRetries) {
+                    throw $unknown->error;
+                }
+                usleep(self::transportBackoffMicros($retries));
+                $retries++;
+            }
+        }
+    }
+
+    /**
      * Reads a push back: its deliveries as they stand now. The key needs the
      * push:read scope. Nothing is retried; reading changes nothing.
      *
@@ -484,6 +531,92 @@ final class Client
         }
 
         return self::whatsAppMessageOf($m);
+    }
+
+    /**
+     * Sends a free message into a conversation, through whichever provider
+     * the conversation came in on. The key needs the whatsapp:send scope.
+     *
+     * A reply carries no idempotency key, so it is never asked again, even
+     * with the transportRetries option: a repeat could reach the customer
+     * twice.
+     *
+     * @throws InvalidMessageException what the gateway would refuse
+     * @throws AuthException           the key was missing, rejected, or lacks whatsapp:send
+     * @throws ApiException            any other refusal; the 24-hour window having closed is
+     *                                 failed_precondition, an unknown conversation not_found
+     * @throws TransportException      the request did not complete, or the answer held no message
+     */
+    public function replyWhatsApp(WhatsAppReply $reply): WhatsAppChatMessage
+    {
+        $body = self::encodeRequest($reply->toArray(), 'the WhatsApp reply');
+        $decoded = $this->post(self::REPLY_WHATSAPP_PROCEDURE, $body, $this->classify(...), 'a WhatsApp reply');
+
+        $m = $decoded['message'] ?? null;
+        if (!is_array($m)) {
+            throw new TransportException('panmail: the gateway answered without the WhatsApp reply');
+        }
+        $direction = self::text($m['direction'] ?? '');
+        $status = self::text($m['status'] ?? '');
+
+        return new WhatsAppChatMessage(
+            id: self::text($m['id'] ?? ''),
+            conversationId: self::text($m['conversationId'] ?? ''),
+            direction: $direction === '' ? WhatsAppDirection::UNSPECIFIED : $direction,
+            senderName: self::text($m['senderName'] ?? ''),
+            type: self::text($m['type'] ?? ''),
+            text: self::text($m['text'] ?? ''),
+            mediaUrl: self::text($m['mediaUrl'] ?? ''),
+            status: $status === '' ? WhatsAppStatus::UNSPECIFIED : $status,
+            errorMessage: self::text($m['errorMessage'] ?? ''),
+            createdAt: self::timestamp($m['createdAt'] ?? null),
+        );
+    }
+
+    /**
+     * Lists a provider's templates as the gateway last copied them from the
+     * provider's API, approved or not; a template made since is there once
+     * someone syncs in the console. The key needs the whatsapp:read scope.
+     * Nothing is retried; reading changes nothing.
+     *
+     * @return list<WhatsAppTemplate>
+     *
+     * @throws InvalidMessageException no provider id
+     * @throws AuthException           the key was missing, rejected, or lacks whatsapp:read
+     * @throws ApiException            any other refusal; an unknown provider is not_found
+     * @throws TransportException      the request did not complete
+     */
+    public function whatsAppTemplates(string $providerId): array
+    {
+        if ($providerId === '') {
+            throw new InvalidMessageException('panmail: a WhatsApp provider id is required');
+        }
+        $body = self::encodeRequest(['providerId' => $providerId], 'the WhatsApp provider id');
+        $decoded = $this->post(self::LIST_WHATSAPP_TEMPLATES_PROCEDURE, $body, $this->classify(...), 'a template list');
+
+        $out = [];
+        $listed = $decoded['templates'] ?? [];
+        foreach (is_array($listed) ? $listed : [] as $t) {
+            if (!is_array($t)) {
+                continue;
+            }
+            $out[] = new WhatsAppTemplate(
+                id: self::text($t['id'] ?? ''),
+                providerId: self::text($t['providerId'] ?? ''),
+                name: self::text($t['name'] ?? ''),
+                language: self::text($t['language'] ?? ''),
+                category: self::text($t['category'] ?? ''),
+                status: self::text($t['status'] ?? ''),
+                body: self::text($t['body'] ?? ''),
+                headerJson: self::text($t['headerJson'] ?? ''),
+                footer: self::text($t['footer'] ?? ''),
+                buttonsJson: self::text($t['buttonsJson'] ?? ''),
+                variables: (int) self::text($t['variables'] ?? 0),
+                updatedAt: self::timestamp($t['updatedAt'] ?? null),
+            );
+        }
+
+        return $out;
     }
 
     /**

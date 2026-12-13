@@ -10,6 +10,18 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **Checking a push, answering a customer, finding a template** —
+  `Client.ValidatePush` / `$client->validatePush()` asks FCM to check a push
+  without delivering it and returns each target's outcome (`push:send`).
+  `Client.ReplyWhatsApp` / `$client->replyWhatsApp()` sends a free text or
+  media message into a conversation inside WhatsApp's 24-hour window, through
+  the provider the conversation came in on, and returns it as a
+  `WhatsAppChatMessage` with its `WhatsAppDirection`; it is never retried
+  (`whatsapp:send`). `Client.WhatsAppTemplates` /
+  `$client->whatsAppTemplates()` lists a provider's synced templates as
+  `WhatsAppTemplate` (`whatsapp:read`). All three need a gateway with the
+  WhatsApp providers change (Qontak, Meta's Cloud API or Twilio).
+
 - **WhatsApp** — `Client.SendWhatsApp` and `Client.WhatsAppMessage` in Go,
   `$client->sendWhatsApp()` and `$client->whatsAppMessage()` in PHP, sending an
   approved template through a gateway's WhatsApp provider (Qontak, Meta's Cloud API or

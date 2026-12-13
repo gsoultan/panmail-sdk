@@ -9,9 +9,10 @@ import (
 	"time"
 )
 
-// The Connect routes for the two WhatsAppService procedures a sender needs.
-// The rest of the service — numbers, templates, the report, the inbox — is
-// the console's, and a sending key is not meant to reach it.
+// The Connect routes for sending and reading a send. Replies and the
+// template list are in whatsapp_inbox.go. The rest of the service —
+// providers, numbers, template submission, the report, the inbox's lists —
+// is the console's, and a sending key is not meant to reach it.
 const (
 	sendWhatsAppProcedure       = "/panmail.v1.WhatsAppService/SendWhatsApp"
 	getWhatsAppMessageProcedure = "/panmail.v1.WhatsAppService/GetWhatsAppMessage"
