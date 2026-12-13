@@ -129,6 +129,8 @@ final class Client
     private const GET_PUSH_MESSAGE_PROCEDURE = '/panmail.v1.PushService/GetPushMessage';
     private const SEND_WHATSAPP_PROCEDURE = '/panmail.v1.WhatsAppService/SendWhatsApp';
     private const GET_WHATSAPP_MESSAGE_PROCEDURE = '/panmail.v1.WhatsAppService/GetWhatsAppMessage';
+    private const SEND_TELEGRAM_PROCEDURE = '/panmail.v1.TelegramService/SendTelegram';
+    private const GET_TELEGRAM_MESSAGE_PROCEDURE = '/panmail.v1.TelegramService/GetTelegramMessage';
 
     private const READY_PATH = '/readyz';
 
@@ -546,6 +548,196 @@ final class Client
             createdAt: self::timestamp($m['createdAt'] ?? null),
             deliveries: $deliveries,
         );
+    }
+
+    /**
+     * Queues a Telegram message to every chat and returns once the gateway has
+     * it stored; each delivery starts TelegramOutcome::QUEUED. What became of
+     * each chat arrives later through the TELEGRAM_* webhooks, or through
+     * telegramMessage().
+     *
+     * The key needs the telegram:send scope. A send whose outcome is unknown is
+     * asked again only with the transportRetries option; every send carries a
+     * key, so the repeat finds the first one rather than posting a second.
+     *
+     * @throws InvalidMessageException         what the gateway would refuse, or a send that cannot be encoded
+     * @throws IdempotencyKeyConflictException the key was used for a different send
+     * @throws AuthException                   the key was missing, rejected, or lacks telegram:send
+     * @throws ApiException                    any other refusal; nothing here is a suppressed recipient,
+     *                                         so a failed_precondition is never read as one
+     * @throws TransportException              the request did not complete, or the answer held no send
+     */
+    public function sendTelegram(Telegram $send): TelegramResult
+    {
+        $body = self::encodeRequest($send->toArray(), 'the Telegram send');
+
+        $retries = 0;
+        for (;;) {
+            try {
+                // A Telegram send reads its refusals as a WhatsApp send does.
+                $decoded = $this->exchange(
+                    self::SEND_TELEGRAM_PROCEDURE,
+                    $body,
+                    $this->classifyWhatsApp(...),
+                    'a Telegram send result'
+                );
+                $m = $decoded['message'] ?? null;
+                if (!is_array($m)) {
+                    throw new TransportException('panmail: the gateway answered without the Telegram send');
+                }
+
+                return new TelegramResult(
+                    message: self::telegramMessageOf($m),
+                    duplicate: ($decoded['duplicate'] ?? false) === true,
+                );
+            } catch (UnknownOutcome $unknown) {
+                if ($retries >= $this->transportRetries) {
+                    throw $unknown->error;
+                }
+                usleep(self::transportBackoffMicros($retries));
+                $retries++;
+            }
+        }
+    }
+
+    /**
+     * Reads a Telegram send back: its deliveries as they stand now. The key
+     * needs the telegram:read scope. Nothing is retried; reading changes
+     * nothing.
+     *
+     * @throws InvalidMessageException no message id
+     * @throws AuthException           the key was missing, rejected, or lacks telegram:read
+     * @throws ApiException            any other refusal; an unknown id is not_found
+     * @throws TransportException      the request did not complete, or the answer held no send
+     */
+    public function telegramMessage(string $messageId): TelegramMessage
+    {
+        if ($messageId === '') {
+            throw new InvalidMessageException('panmail: a Telegram message id is required');
+        }
+        $body = self::encodeRequest(['id' => $messageId], 'the Telegram message id');
+        $decoded = $this->post(self::GET_TELEGRAM_MESSAGE_PROCEDURE, $body, $this->classify(...), 'a Telegram send');
+
+        $m = $decoded['message'] ?? null;
+        if (!is_array($m)) {
+            throw new TransportException('panmail: the gateway answered without the Telegram send');
+        }
+
+        return self::telegramMessageOf($m);
+    }
+
+    /**
+     * A TelegramMessage from protobuf JSON, which leaves a zero value out.
+     *
+     * @param array<mixed> $m
+     *
+     * @throws TransportException a message id that is not a number
+     */
+    private static function telegramMessageOf(array $m): TelegramMessage
+    {
+        $metadata = [];
+        $raw = $m['metadata'] ?? [];
+        foreach (is_array($raw) ? $raw : [] as $key => $value) {
+            $metadata[(string) $key] = self::text($value);
+        }
+        $deliveries = [];
+        $listed = $m['deliveries'] ?? [];
+        foreach (is_array($listed) ? $listed : [] as $d) {
+            if (!is_array($d)) {
+                continue;
+            }
+            $outcome = self::text($d['outcome'] ?? '');
+            $failure = self::text($d['failure'] ?? '');
+            $deliveries[] = new TelegramDelivery(
+                id: self::text($d['id'] ?? ''),
+                messageId: self::text($d['messageId'] ?? ''),
+                botId: self::text($d['botId'] ?? ''),
+                chatId: self::text($d['chatId'] ?? ''),
+                chatName: self::text($d['chatName'] ?? ''),
+                outcome: $outcome === '' ? TelegramOutcome::UNSPECIFIED : $outcome,
+                failure: $failure === '' ? TelegramFailure::UNSPECIFIED : $failure,
+                attempts: (int) self::text($d['attempts'] ?? 0),
+                nextAttemptAt: self::timestamp($d['nextAttemptAt'] ?? null),
+                telegramMessageId: self::int64($d['telegramMessageId'] ?? '0', 'telegramMessageId'),
+                httpStatus: (int) self::text($d['httpStatus'] ?? 0),
+                errorMessage: self::text($d['errorMessage'] ?? ''),
+                sentAt: self::timestamp($d['sentAt'] ?? null),
+                createdAt: self::timestamp($d['createdAt'] ?? null),
+                updatedAt: self::timestamp($d['updatedAt'] ?? null),
+            );
+        }
+
+        return new TelegramMessage(
+            id: self::text($m['id'] ?? ''),
+            botId: self::text($m['botId'] ?? ''),
+            idempotencyKey: self::text($m['idempotencyKey'] ?? ''),
+            name: self::text($m['name'] ?? ''),
+            content: self::telegramContentOf(is_array($m['content'] ?? null) ? $m['content'] : []),
+            fileName: self::text($m['fileName'] ?? ''),
+            recipients: (int) self::text($m['recipients'] ?? 0),
+            metadata: $metadata,
+            createdAt: self::timestamp($m['createdAt'] ?? null),
+            deliveries: $deliveries,
+        );
+    }
+
+    /** @param array<mixed> $c */
+    private static function telegramContentOf(array $c): TelegramContent
+    {
+        $rows = [];
+        $listed = $c['buttons'] ?? [];
+        foreach (is_array($listed) ? $listed : [] as $row) {
+            $buttons = [];
+            $inRow = is_array($row) ? ($row['buttons'] ?? []) : [];
+            foreach (is_array($inRow) ? $inRow : [] as $b) {
+                if (!is_array($b)) {
+                    continue;
+                }
+                $buttons[] = new TelegramButton(
+                    text: self::text($b['text'] ?? ''),
+                    url: self::text($b['url'] ?? ''),
+                    callbackData: self::text($b['callbackData'] ?? ''),
+                );
+            }
+            $rows[] = $buttons;
+        }
+        $type = self::text($c['type'] ?? '');
+        $parse = self::text($c['parseMode'] ?? '');
+
+        return new TelegramContent(
+            text: self::text($c['text'] ?? ''),
+            type: $type === '' ? TelegramMediaType::UNSPECIFIED : $type,
+            parseMode: $parse === '' ? TelegramParseMode::PLAIN : $parse,
+            mediaUrl: self::text($c['mediaUrl'] ?? ''),
+            mediaId: self::text($c['mediaId'] ?? ''),
+            buttons: $rows,
+            silent: ($c['silent'] ?? false) === true,
+            protectContent: ($c['protectContent'] ?? false) === true,
+            disableLinkPreview: ($c['disableLinkPreview'] ?? false) === true,
+        );
+    }
+
+    /**
+     * An int64 from protobuf JSON, which writes one as a decimal string and
+     * accepts a bare number too. Anything else fails the read rather than
+     * reading as zero: a zero message id would look like a message Telegram
+     * never took.
+     *
+     * @throws TransportException
+     */
+    private static function int64(mixed $value, string $field): int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/^-?\d{1,19}$/', $value) === 1) {
+            $n = filter_var($value, FILTER_VALIDATE_INT);
+            if (is_int($n)) {
+                return $n;
+            }
+        }
+
+        throw new TransportException("panmail: the gateway sent $field " . json_encode($value) . ', not a number');
     }
 
     /**

@@ -105,6 +105,21 @@ final class TriggerEvent
     /** WhatsApp's review of a template: approved or rejected. */
     public const WHATSAPP_TEMPLATE_STATUS = 'WEBHOOK_TRIGGER_EVENT_WHATSAPP_TEMPLATE_STATUS';
 
+    /** Telegram took a message into a chat: one event per chat of a send. */
+    public const TELEGRAM_SENT = 'WEBHOOK_TRIGGER_EVENT_TELEGRAM_SENT';
+
+    /**
+     * Final: the person blocked the bot, the chat is gone, Telegram refused
+     * the message, or the retries ran out.
+     */
+    public const TELEGRAM_FAILED = 'WEBHOOK_TRIGGER_EVENT_TELEGRAM_FAILED';
+
+    /** Someone wrote to a bot, edited a message, or pressed one of its buttons. */
+    public const TELEGRAM_MESSAGE_RECEIVED = 'WEBHOOK_TRIGGER_EVENT_TELEGRAM_MESSAGE_RECEIVED';
+
+    /** A bot was blocked or unblocked, or added to or removed from a group or channel. */
+    public const TELEGRAM_CHAT_STATUS = 'WEBHOOK_TRIGGER_EVENT_TELEGRAM_CHAT_STATUS';
+
     /**
      * A push or WhatsApp provider whose credentials keep failing; its sends
      * are paused, not failed, until a check passes and PROVIDER_RECOVERED

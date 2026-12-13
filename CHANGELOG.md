@@ -10,6 +10,18 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **Telegram** — `Client.SendTelegram` and `Client.TelegramMessage` in Go,
+  `$client->sendTelegram()` and `$client->telegramMessage()` in PHP, sending
+  text, a file and buttons through a gateway's Telegram bot to one chat or many
+  and reading a send back. Every send needs an idempotency key; a reused one is
+  `IdempotencyKeyConflictError` / `IdempotencyKeyConflictException`, and with
+  transport retries on, a send whose outcome is unknown is asked again.
+  `TelegramOutcome` and `TelegramFailure` hold the gateway's enum names,
+  checked against new fixtures, beside `TelegramMediaType` and
+  `TelegramParseMode`. The four Telegram webhook events are new trigger
+  constants; their payloads are not decoded into types yet. `telegram.proto`
+  joins the synced protos. It needs a gateway with the Telegram service.
+
 - **WhatsApp** — `Client.SendWhatsApp` and `Client.WhatsAppMessage` in Go,
   `$client->sendWhatsApp()` and `$client->whatsAppMessage()` in PHP, sending an
   approved template through a gateway's Qontak WhatsApp provider to one number

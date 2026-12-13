@@ -441,7 +441,15 @@ WEBHOOK_TRIGGER_EVENT_PUSH_FAILED
 WEBHOOK_TRIGGER_EVENT_WHATSAPP_ACCEPTED  WEBHOOK_TRIGGER_EVENT_WHATSAPP_MESSAGE_RECEIVED
 WEBHOOK_TRIGGER_EVENT_WHATSAPP_FAILED    WEBHOOK_TRIGGER_EVENT_WHATSAPP_TEMPLATE_STATUS
 WEBHOOK_TRIGGER_EVENT_WHATSAPP_STATUS
+
+WEBHOOK_TRIGGER_EVENT_TELEGRAM_SENT    WEBHOOK_TRIGGER_EVENT_TELEGRAM_MESSAGE_RECEIVED
+WEBHOOK_TRIGGER_EVENT_TELEGRAM_FAILED  WEBHOOK_TRIGGER_EVENT_TELEGRAM_CHAT_STATUS
 ```
+
+The four `TELEGRAM_*` events are constants in both SDKs, and their deliveries
+verify like any other; their payloads are not decoded into types yet, so the
+parsed `Payload` / `payload` is empty and the envelope's `Data` / `data` holds
+the body as sent.
 
 > **Do not match on `mail.bounced`.** Dotted names appear in the gateway's own
 > tests, where they are arbitrary strings handed to a `string` parameter, and it
@@ -1058,6 +1066,122 @@ its `deliveries` as they stand now. An unknown id is `not_found`.
 The rest of the WhatsApp service (providers, templates, the inbox and its
 replies, reports) is the gateway console's and has no SDK method; its
 procedures are in [`whatsapp.proto`](../proto/panmail/v1/whatsapp.proto).
+
+## Sending a Telegram message
+
+Telegram goes through a bot configured on the gateway: its token stays there.
+A bot may write to a person only after they have started it, and to a group or
+channel only once it has been added.
+
+### The request
+
+```
+POST https://mail.example.com/panmail.v1.TelegramService/SendTelegram
+Content-Type: application/json
+X-API-Key: <your key>
+```
+
+The key needs **`telegram:send`**, which no key gets by default.
+
+```json
+{
+  "botId": "0193b2f1-…",
+  "idempotencyKey": "order-1042/shipped",
+  "recipients": [{ "chatId": "123456789", "name": "Ana" }],
+  "content": {
+    "type": "TELEGRAM_MEDIA_TYPE_TEXT",
+    "text": "Order <b>1042</b> has shipped.",
+    "parseMode": "TELEGRAM_PARSE_MODE_HTML",
+    "buttons": [{ "buttons": [{ "text": "Track", "url": "https://example.com/t/1042" }] }]
+  },
+  "name": "Shipping notices",
+  "metadata": { "order": "1042" }
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `botId` | The gateway's bot to send through. |
+| `idempotencyKey` | At most 200 bytes, and not starting with `auto:`, which marks the keys the gateway makes up. The gateway makes one up when it is empty, and then a repeat is a second post; the SDKs require it. The same key and request answer with the first send and `"duplicate": true`; the same key with a different request is `already_exists`. |
+| `recipients` | One to 10,000 chats, none twice. `chatId` is a numeric id (negative for a group) or `@username` for a public channel or group; `name` is a label for the report. |
+| `content.type` | `TEXT` (the default) or a file: `PHOTO`, `DOCUMENT`, `VIDEO`, `AUDIO`, `VOICE`, `ANIMATION`. A file needs exactly one of `mediaUrl` (a public https URL) and `mediaId` (a file the console uploaded). |
+| `content.text` | The message, up to 4096 characters, or a file's caption, up to 1024. `parseMode` is `HTML` or `MARKDOWN_V2`; left out, the text is plain. |
+| `content.buttons` | Up to 10 rows of up to 8; each button has exactly one of `url` and `callbackData` (1 to 64 bytes, sent back to the bot when pressed). |
+| `content.silent`, `protectContent`, `disableLinkPreview` | No sound; no forwarding or saving; no preview of a text's first link. |
+| `metadata` | Yours: echoed back in every Telegram webhook for this send. |
+
+### The response
+
+```json
+{
+  "message": {
+    "id": "0193b2f1-…",
+    "botId": "0193b2f1-…",
+    "idempotencyKey": "order-1042/shipped",
+    "content": { "type": "TELEGRAM_MEDIA_TYPE_TEXT", "text": "Order <b>1042</b> has shipped.", "parseMode": "TELEGRAM_PARSE_MODE_HTML" },
+    "recipients": 1,
+    "createdAt": "2026-12-01T10:00:02Z",
+    "deliveries": [
+      {
+        "id": "0193b2f1-…",
+        "messageId": "0193b2f1-…",
+        "chatId": "123456789",
+        "chatName": "Ana",
+        "outcome": "TELEGRAM_OUTCOME_QUEUED",
+        "nextAttemptAt": "2026-12-01T10:00:02Z"
+      }
+    ]
+  },
+  "duplicate": false
+}
+```
+
+A send is queued, not delivered: a worker calls Telegram, one delivery per
+chat. `outcome` is `QUEUED`, `SENT`, `RETRYING` or `FAILED`, arriving as
+`TELEGRAM_SENT` or `TELEGRAM_FAILED`. Telegram tells a bot nothing after it
+takes a message, so `SENT` is the last word: there is no delivered or read. A
+failed delivery's `failure` says why (`BLOCKED`, `CHAT_NOT_FOUND`,
+`NOT_A_MEMBER`, `DEACTIVATED`, `BAD_REQUEST`, `UNAUTHORIZED`, `UNKNOWN`,
+`GAVE_UP`). An answer that never came is `UNKNOWN`, and the gateway does not
+send again, which could post the message twice.
+
+`telegramMessageId`, the message's id in its chat once sent, is an int64, so
+protobuf JSON writes it as a **string**.
+
+| Code | On `SendTelegram` it means |
+| --- | --- |
+| `invalid_argument` | The request is wrong: no recipients or too many, a chat twice, text too long, a file without a URL or id, a button with both or neither. |
+| `not_found` | No such bot, or no such uploaded file. |
+| `already_exists` | The idempotency key was used for a different request. |
+| `failed_precondition` | The bot or the chat refuses it as it stands, such as a chat that blocked the bot. Never a suppressed recipient. |
+| `unauthenticated`, `permission_denied` | The key, or its scope. |
+
+### Reading a send back
+
+`GetTelegramMessage` (`{"id": "<message id>"}`, scope **`telegram:read`**)
+answers with `{"message": {…}}`, the same message as the send's response with
+its first `deliveries` as they stand now. An unknown id is `not_found`.
+
+### What the SDKs add
+
+`SendTelegram` / `sendTelegram` and `TelegramMessage` / `telegramMessage`:
+
+- A send with no idempotency key, one over 200 bytes or starting with `auto:`,
+  no bot, no recipients, a recipient with no chat id, an unknown type or parse
+  mode, a text with no text, a file with neither or both of a URL and an id, or
+  a button with neither or both of a URL and callback data is refused before
+  anything is sent, and so is a read with no id.
+- An empty `type` is sent as `TEXT`, and plain text carries no `parseMode`.
+- `already_exists` is the idempotency-key conflict error; `failed_precondition`
+  is left as the API error, never read as a suppressed recipient.
+- With transport retries turned on, a send whose outcome is unknown is asked
+  again. Every send carries a key, so the repeat finds the first send.
+- `telegramMessageId` is read as an integer from its string or a number; any
+  other value fails the read rather than reading as zero.
+
+The rest of the Telegram service (bots, webhooks, uploads, the inbox and its
+replies, reports) is the gateway console's and has no SDK method; its
+procedures are in [`telegram.proto`](../proto/panmail/v1/telegram.proto).
 
 ---
 

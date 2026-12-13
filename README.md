@@ -396,6 +396,39 @@ first send, marked `Duplicate` / `duplicate`.
 which a free-text reply is allowed (from the console's inbox). Templates,
 providers and the inbox are the console's; the SDKs only send and read sends.
 
+## Telegram
+
+Telegram goes through a bot set up in the gateway's console (its token stays on
+the gateway). A person has to have started the bot, and a group or channel to
+have added it. Sending needs a key with **`telegram:send`**, and reading one
+back **`telegram:read`**; neither is granted by default.
+
+```go
+result, err := client.SendTelegram(ctx, panmail.Telegram{
+    BotID:          botID,
+    IdempotencyKey: "order-1042/shipped", // required on every send
+    Recipients:     []panmail.TelegramRecipient{{ChatID: "123456789", Name: "Ana"}},
+    Content:        panmail.TelegramContent{Text: "Order 1042 has shipped."},
+})
+```
+
+```php
+$result = $client->sendTelegram(new Telegram(
+    botId: $botId,
+    idempotencyKey: 'order-1042/shipped', // required on every send
+    recipients: [new TelegramRecipient('123456789', 'Ana')],
+    content: new TelegramContent('Order 1042 has shipped.'),
+));
+```
+
+A message can carry a photo, document, video, audio, voice note or animation
+(`MediaURL` / `mediaUrl`), HTML or MarkdownV2 formatting, and rows of link or
+callback buttons. A send comes back queued, one delivery per chat: whether
+Telegram took it arrives as `TELEGRAM_SENT` or `TELEGRAM_FAILED`, or from
+`TelegramMessage` / `telegramMessage`, with the message's id in its chat. A
+repeat with the same key returns the first send, marked `Duplicate` /
+`duplicate`.
+
 ## Is the gateway ready?
 
 `Ready` / `ready()` asks the gateway's `/readyz`, the same check a load

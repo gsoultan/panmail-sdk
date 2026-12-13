@@ -34,3 +34,11 @@ repos/gsoultan/panmail/contents/<path>`, or a shallow clone into /tmp.
   classify per call (`classifySend` vs `classify`).
 - The key travels in `X-API-Key`, never `Authorization` (that is a dashboard
   session). Redirects are refused; responses are bounded at 1 MiB.
+- protojson writes every int64 as a decimal string (`telegramMessageId`,
+  push `sizeBytes`). Decode it from a string or a number, and fail on anything
+  else rather than reading zero.
+- Channel sends (push, WhatsApp, Telegram) queue and answer before the provider
+  is called; they all require an idempotency key in the SDK, and Telegram also
+  refuses a key starting with `auto:` (the gateway's own marker). Their
+  `failed_precondition` is the provider/bot refusing, never a suppression:
+  they share `classifyWhatsApp`.

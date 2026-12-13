@@ -90,6 +90,22 @@ const (
 	// approved or rejected.
 	TriggerEventWhatsAppTemplateStatus TriggerEvent = "WEBHOOK_TRIGGER_EVENT_WHATSAPP_TEMPLATE_STATUS"
 
+	// TriggerEventTelegramSent is Telegram taking a message into a chat: one
+	// event per chat of a send.
+	TriggerEventTelegramSent TriggerEvent = "WEBHOOK_TRIGGER_EVENT_TELEGRAM_SENT"
+
+	// TriggerEventTelegramFailed is final: the person blocked the bot, the
+	// chat is gone, Telegram refused the message, or the retries ran out.
+	TriggerEventTelegramFailed TriggerEvent = "WEBHOOK_TRIGGER_EVENT_TELEGRAM_FAILED"
+
+	// TriggerEventTelegramMessageReceived is someone writing to a bot,
+	// editing a message, or pressing one of its buttons.
+	TriggerEventTelegramMessageReceived TriggerEvent = "WEBHOOK_TRIGGER_EVENT_TELEGRAM_MESSAGE_RECEIVED"
+
+	// TriggerEventTelegramChatStatus is a bot blocked or unblocked, or added
+	// to or removed from a group or channel.
+	TriggerEventTelegramChatStatus TriggerEvent = "WEBHOOK_TRIGGER_EVENT_TELEGRAM_CHAT_STATUS"
+
 	// TriggerEventProviderUnhealthy is a push or WhatsApp provider whose
 	// credentials keep failing; its sends are paused, not failed, until a
 	// check passes and TriggerEventProviderRecovered follows. The payload's
