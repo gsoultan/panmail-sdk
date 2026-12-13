@@ -10,6 +10,23 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **Telegram** — `Client.SendTelegram`, `Client.TelegramMessage` and
+  `Client.UploadTelegramMedia` in Go, `$client->sendTelegram()`,
+  `$client->telegramMessage()` and `$client->uploadTelegramMedia()` in PHP,
+  sending text or a file (photo, document, video, audio, voice, animation),
+  with formatting and inline buttons, through one of a gateway's Telegram bots
+  to one chat or many, and reading a send back. Every send needs an
+  idempotency key; a reused one is `IdempotencyKeyConflictError` /
+  `IdempotencyKeyConflictException`, and with transport retries on, a send
+  whose outcome is unknown is asked again. An upload is never retried.
+  `TelegramOutcome` and `TelegramFailure` hold the gateway's enum names,
+  checked against new fixtures. The four Telegram webhook events are new
+  trigger constants, and `ParseWebhook` / `Webhook::parse` decode them into
+  `TelegramEvent`, `TelegramInbound` (a message, an edit or a button press)
+  and `TelegramChatStatus`; `PROVIDER_*` now covers Telegram bots too.
+  `telegram.proto` joins the synced protos. It needs a gateway with the
+  Telegram service.
+
 - **WhatsApp history, search, uploads and the 24-hour window** —
   `Client.WhatsAppHistory` / `$client->whatsAppHistory()` reads everything said
   to and by one number (template sends with their status and failure reason,

@@ -6,7 +6,8 @@ namespace Panmail;
 
 /**
  * The payload of TriggerEvent::PROVIDER_UNHEALTHY and PROVIDER_RECOVERED, for
- * a push provider and, despite the name, a WhatsApp one: $channel says which.
+ * a push provider and, despite the name, a WhatsApp one or a Telegram bot:
+ * $channel says which.
  */
 final class PushProviderHealth implements WebhookPayload
 {
@@ -14,7 +15,7 @@ final class PushProviderHealth implements WebhookPayload
         public readonly string $providerId,
         public readonly string $providerName,
 
-        /** "PUSH" or "WHATSAPP". */
+        /** "PUSH", "WHATSAPP" or "TELEGRAM". */
         public readonly string $channel,
 
         /** "UNHEALTHY" or "HEALTHY", as of $since. */

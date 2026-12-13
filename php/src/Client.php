@@ -131,6 +131,17 @@ final class Client
     private const GET_PUSH_MESSAGE_PROCEDURE = '/panmail.v1.PushService/GetPushMessage';
     private const SEND_WHATSAPP_PROCEDURE = '/panmail.v1.WhatsAppService/SendWhatsApp';
     private const GET_WHATSAPP_MESSAGE_PROCEDURE = '/panmail.v1.WhatsAppService/GetWhatsAppMessage';
+    private const SEND_TELEGRAM_PROCEDURE = '/panmail.v1.TelegramService/SendTelegram';
+    private const GET_TELEGRAM_MESSAGE_PROCEDURE = '/panmail.v1.TelegramService/GetTelegramMessage';
+    private const UPLOAD_TELEGRAM_MEDIA_PROCEDURE = '/panmail.v1.TelegramService/UploadTelegramMedia';
+
+    /**
+     * The most uploadTelegramMedia() takes, in bytes: the gateway's request
+     * limit, with room for the rest of the request. Give a larger file as a
+     * mediaUrl instead.
+     */
+    public const MAX_TELEGRAM_UPLOAD = 35 << 20;
+
     private const REPLY_WHATSAPP_PROCEDURE = '/panmail.v1.WhatsAppService/ReplyWhatsApp';
     private const LIST_WHATSAPP_TEMPLATES_PROCEDURE = '/panmail.v1.WhatsAppService/ListWhatsAppTemplates';
     private const GET_WHATSAPP_HISTORY_PROCEDURE = '/panmail.v1.WhatsAppService/GetWhatsAppHistory';
@@ -912,6 +923,189 @@ final class Client
     }
 
     /**
+     * Queues a Telegram message and returns once the gateway has it stored.
+     * Every delivery starts TelegramOutcome::QUEUED; what became of each chat
+     * arrives later through the TELEGRAM_SENT and TELEGRAM_FAILED webhooks.
+     *
+     * The key needs the telegram:send scope. A send whose outcome is unknown
+     * is asked again only with the transportRetries option; every send carries
+     * a key, so the repeat finds the first one rather than sending a second.
+     *
+     * @throws InvalidMessageException         what the gateway would refuse, or a send that cannot be encoded
+     * @throws IdempotencyKeyConflictException the key was used for a different send
+     * @throws AuthException                   the key was missing, rejected, or lacks telegram:send
+     * @throws ApiException                    any other refusal; nothing here is a suppressed recipient,
+     *                                         so a failed_precondition is never read as one
+     * @throws TransportException              the request did not complete, or the answer held no send
+     */
+    public function sendTelegram(Telegram $send): TelegramResult
+    {
+        $body = self::encodeRequest($send->toArray(), 'the Telegram send');
+
+        $retries = 0;
+        for (;;) {
+            try {
+                $decoded = $this->exchange(
+                    self::SEND_TELEGRAM_PROCEDURE,
+                    $body,
+                    $this->classifyTelegram(...),
+                    'a Telegram send result'
+                );
+                $m = $decoded['message'] ?? null;
+                if (!is_array($m)) {
+                    throw new TransportException('panmail: the gateway answered without the Telegram send');
+                }
+
+                return new TelegramResult(
+                    message: self::telegramMessageOf($m),
+                    duplicate: ($decoded['duplicate'] ?? false) === true,
+                );
+            } catch (UnknownOutcome $unknown) {
+                if ($retries >= $this->transportRetries) {
+                    throw $unknown->error;
+                }
+                usleep(self::transportBackoffMicros($retries));
+                $retries++;
+            }
+        }
+    }
+
+    /**
+     * Reads a Telegram send back: its deliveries as they stand now. The key
+     * needs the telegram:read scope. Nothing is retried; reading changes
+     * nothing.
+     *
+     * @throws InvalidMessageException no message id
+     * @throws AuthException           the key was missing, rejected, or lacks telegram:read
+     * @throws ApiException            any other refusal; an unknown id is not_found
+     * @throws TransportException      the request did not complete, or the answer held no send
+     */
+    public function telegramMessage(string $messageId): TelegramMessage
+    {
+        if ($messageId === '') {
+            throw new InvalidMessageException('panmail: a Telegram message id is required');
+        }
+        $body = self::encodeRequest(['id' => $messageId], 'the Telegram message id');
+        $decoded = $this->post(self::GET_TELEGRAM_MESSAGE_PROCEDURE, $body, $this->classify(...), 'a Telegram send');
+
+        $m = $decoded['message'] ?? null;
+        if (!is_array($m)) {
+            throw new TransportException('panmail: the gateway answered without the Telegram send');
+        }
+
+        return self::telegramMessageOf($m);
+    }
+
+    /**
+     * Stores a file with the gateway for a bot, to send by the returned id:
+     * the file goes to Telegram once, however many chats the send has.
+     * $contentType may be empty; the gateway reads it from $fileName.
+     * $content is at most MAX_TELEGRAM_UPLOAD bytes, and a photo at most 10 MB.
+     *
+     * The key needs the telegram:send scope. Nothing is retried: a repeat
+     * after an unknown outcome would store the file twice.
+     *
+     * @throws InvalidMessageException what the gateway would refuse
+     * @throws AuthException           the key was missing, rejected, or lacks telegram:send
+     * @throws ApiException            any other refusal
+     * @throws TransportException      the request did not complete, or the answer held no id
+     */
+    public function uploadTelegramMedia(string $botId, string $fileName, string $content, string $contentType = ''): TelegramMedia
+    {
+        if ($botId === '') {
+            throw new InvalidMessageException('panmail: a Telegram upload needs a bot id');
+        }
+        if ($fileName === '') {
+            throw new InvalidMessageException('panmail: a Telegram upload needs a file name');
+        }
+        if ($content === '') {
+            throw new InvalidMessageException("panmail: a Telegram upload needs the file's content");
+        }
+        if (strlen($content) > self::MAX_TELEGRAM_UPLOAD) {
+            throw new InvalidMessageException(
+                'panmail: the file is ' . strlen($content) . ' bytes; an upload takes at most '
+                . self::MAX_TELEGRAM_UPLOAD . ', send a mediaUrl instead'
+            );
+        }
+        $request = ['botId' => $botId, 'fileName' => $fileName];
+        if ($contentType !== '') {
+            $request['contentType'] = $contentType;
+        }
+        // protobuf JSON's bytes are base64.
+        $request['content'] = base64_encode($content);
+        $body = self::encodeRequest($request, 'the Telegram upload');
+        $decoded = $this->post(self::UPLOAD_TELEGRAM_MEDIA_PROCEDURE, $body, $this->classify(...), 'a Telegram upload');
+
+        $id = self::text($decoded['mediaId'] ?? '');
+        if ($id === '') {
+            throw new TransportException("panmail: the gateway answered without the uploaded file's id");
+        }
+
+        return new TelegramMedia(id: $id, size: (int) self::text($decoded['size'] ?? 0));
+    }
+
+    /**
+     * A TelegramMessage from protobuf JSON, which leaves a zero value out and
+     * spells an int64 as a string.
+     *
+     * @param array<mixed> $m
+     */
+    private static function telegramMessageOf(array $m): TelegramMessage
+    {
+        $metadata = [];
+        $raw = $m['metadata'] ?? [];
+        foreach (is_array($raw) ? $raw : [] as $key => $value) {
+            $metadata[(string) $key] = self::text($value);
+        }
+        $deliveries = [];
+        $listed = $m['deliveries'] ?? [];
+        foreach (is_array($listed) ? $listed : [] as $d) {
+            if (!is_array($d)) {
+                continue;
+            }
+            $outcome = self::text($d['outcome'] ?? '');
+            $failure = self::text($d['failure'] ?? '');
+            $deliveries[] = new TelegramDelivery(
+                id: self::text($d['id'] ?? ''),
+                messageId: self::text($d['messageId'] ?? ''),
+                botId: self::text($d['botId'] ?? ''),
+                chatId: self::text($d['chatId'] ?? ''),
+                chatName: self::text($d['chatName'] ?? ''),
+                outcome: $outcome === '' ? TelegramOutcome::UNSPECIFIED : $outcome,
+                failure: $failure === '' ? TelegramFailure::UNSPECIFIED : $failure,
+                attempts: (int) self::text($d['attempts'] ?? 0),
+                nextAttemptAt: self::timestamp($d['nextAttemptAt'] ?? null),
+                telegramMessageId: (int) self::text($d['telegramMessageId'] ?? 0),
+                httpStatus: (int) self::text($d['httpStatus'] ?? 0),
+                errorMessage: self::text($d['errorMessage'] ?? ''),
+                sentAt: self::timestamp($d['sentAt'] ?? null),
+                createdAt: self::timestamp($d['createdAt'] ?? null),
+                updatedAt: self::timestamp($d['updatedAt'] ?? null),
+            );
+        }
+        $content = is_array($m['content'] ?? null) ? $m['content'] : [];
+        $type = self::text($content['type'] ?? '');
+        $parseMode = self::text($content['parseMode'] ?? '');
+
+        return new TelegramMessage(
+            id: self::text($m['id'] ?? ''),
+            botId: self::text($m['botId'] ?? ''),
+            idempotencyKey: self::text($m['idempotencyKey'] ?? ''),
+            name: self::text($m['name'] ?? ''),
+            type: $type === '' ? TelegramMediaType::UNSPECIFIED : $type,
+            text: self::text($content['text'] ?? ''),
+            parseMode: $parseMode === '' ? TelegramParseMode::PLAIN : $parseMode,
+            mediaId: self::text($content['mediaId'] ?? ''),
+            mediaUrl: self::text($content['mediaUrl'] ?? ''),
+            fileName: self::text($m['fileName'] ?? ''),
+            recipients: (int) self::text($m['recipients'] ?? 0),
+            metadata: $metadata,
+            createdAt: self::timestamp($m['createdAt'] ?? null),
+            deliveries: $deliveries,
+        );
+    }
+
+    /**
      * The wait before the nth repeat of a keyed send whose outcome was
      * unknown: a tenth of a second, doubling, at most two. Short, because the
      * repeat is a question rather than a second attempt at load.
@@ -1541,6 +1735,25 @@ final class Client
         if ($code === 'already_exists') {
             return new IdempotencyKeyConflictException(
                 "panmail: the idempotency key was already used for a different WhatsApp send: $message",
+                $code,
+                $response->status
+            );
+        }
+
+        return self::classifyCode($code, $message, $response->status);
+    }
+
+    /**
+     * The Telegram send's reading of a refusal: already_exists is a reused
+     * key. Nothing on this procedure is a suppressed recipient, so a
+     * failed_precondition is left an ApiException rather than read as one.
+     */
+    private function classifyTelegram(Response $response): ApiException
+    {
+        [$code, $message] = self::refusalOf($response);
+        if ($code === 'already_exists') {
+            return new IdempotencyKeyConflictException(
+                "panmail: the idempotency key was already used for a different Telegram send: $message",
                 $code,
                 $response->status
             );

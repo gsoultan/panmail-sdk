@@ -394,7 +394,10 @@ one body of each shape, byte for byte as the gateway built it.
 | `WHATSAPP_ACCEPTED`, `WHATSAPP_FAILED`, `WHATSAPP_STATUS` | one WhatsApp send, or one number of it | `message_id`, `delivery_id`¹, `provider_id`, `mode` (`DIRECT`/`BULK`), `template_name`¹, `to_number`¹, `to_name`¹, `recipients`¹ (a bulk send's count), `outcome` (short form, `ACCEPTED`), `status`¹ (short form, `READ`), `broadcast_id`¹, `whatsapp_message_id`¹, `attempts`¹, `error_message`¹, `metadata`¹ |
 | `WHATSAPP_MESSAGE_RECEIVED` | a customer writing in | `provider_id`, `conversation_id`, `message_id`, `room_id`¹, `from`, `name`¹, `type` (`text`, `image`, …), `text`¹, `media_url`¹, `reply_before`¹ (Unix seconds), `received_at` (Unix seconds) |
 | `WHATSAPP_TEMPLATE_STATUS` | WhatsApp's review of a template | `provider_id`, `template_id`, `name`, `language`, `category`¹, `status` (`APPROVED`, `REJECTED`, …) |
-| `PROVIDER_UNHEALTHY`, `PROVIDER_RECOVERED` | a push or WhatsApp provider's health | `provider_id`, `provider_name`, `channel` (`PUSH`/`WHATSAPP`), `health` (`HEALTHY`/`UNHEALTHY`), `since` (Unix seconds), `reason`¹ |
+| `TELEGRAM_SENT`, `TELEGRAM_FAILED` | one chat of a Telegram send | `message_id`, `delivery_id`, `bot_id`, `chat_id` (a string), `chat_name`¹, `type` (`text`, `photo`, …), `outcome` (short form, `SENT`), `failure`¹ (short form, `BLOCKED`), `telegram_message_id`¹, `attempts`¹, `error_message`¹, `metadata`¹ |
+| `TELEGRAM_MESSAGE_RECEIVED` | someone writing to a bot, an edit, or a button press | `bot_id`, `conversation_id`, `message_id`, `chat_id`, `chat_type` (`private`/`group`/`supergroup`/`channel`), `chat_title`¹, `from_id`¹, `from_name`¹, `from_username`¹, `type` (`text`, `photo`, `document`, …, or `callback`), `text`¹, `callback_data`¹, `telegram_message_id`¹, `reply_to_message_id`¹, `has_file`¹, `file_name`¹, `mime_type`¹, `edited`¹, `received_at` (Unix seconds) |
+| `TELEGRAM_CHAT_STATUS` | the bot's standing in a chat | `bot_id`, `conversation_id`, `chat_id`, `chat_type`, `chat_title`¹, `old_status`¹, `new_status` (`member`, `kicked`, `left`, …), `blocked`, `by_id`¹, `by_name`¹, `changed_at` (Unix seconds) |
+| `PROVIDER_UNHEALTHY`, `PROVIDER_RECOVERED` | a push or WhatsApp provider's, or a Telegram bot's, health | `provider_id`, `provider_name`, `channel` (`PUSH`/`WHATSAPP`/`TELEGRAM`), `health` (`HEALTHY`/`UNHEALTHY`), `since` (Unix seconds), `reason`¹ |
 
 ¹ Left out when empty.
 
@@ -417,6 +420,13 @@ A WhatsApp payload does the same with its `mode`, `outcome` and `status`:
 `WHATS_APP_STATUS_READ`). A bulk send's `WHATSAPP_ACCEPTED` and
 `WHATSAPP_FAILED` are about the whole broadcast, so they carry `recipients`
 and no `delivery_id` or `to_number`.
+
+A Telegram payload spells its `outcome` and `failure` short too (`SENT`,
+`BLOCKED`); the SDKs turn them into `TELEGRAM_OUTCOME_SENT` and
+`TELEGRAM_FAILURE_BLOCKED`. A sent one has no `failure`, which reads as
+`TELEGRAM_FAILURE_UNSPECIFIED`. A button press is a `TELEGRAM_MESSAGE_RECEIVED`
+of `type` `callback`, its button's data in `callback_data` and the message the
+button was under in `telegram_message_id`.
 
 ### The event vocabulary
 
@@ -441,6 +451,9 @@ WEBHOOK_TRIGGER_EVENT_PUSH_FAILED
 WEBHOOK_TRIGGER_EVENT_WHATSAPP_ACCEPTED  WEBHOOK_TRIGGER_EVENT_WHATSAPP_MESSAGE_RECEIVED
 WEBHOOK_TRIGGER_EVENT_WHATSAPP_FAILED    WEBHOOK_TRIGGER_EVENT_WHATSAPP_TEMPLATE_STATUS
 WEBHOOK_TRIGGER_EVENT_WHATSAPP_STATUS
+
+WEBHOOK_TRIGGER_EVENT_TELEGRAM_SENT    WEBHOOK_TRIGGER_EVENT_TELEGRAM_MESSAGE_RECEIVED
+WEBHOOK_TRIGGER_EVENT_TELEGRAM_FAILED  WEBHOOK_TRIGGER_EVENT_TELEGRAM_CHAT_STATUS
 ```
 
 > **Do not match on `mail.bounced`.** Dotted names appear in the gateway's own
@@ -462,14 +475,19 @@ says a review queue went unwatched.
 dead (the app was uninstalled, or the token rotated), the payload carries the
 whole token, and the gateway will not send to it again. Delete it where you
 keep it. `PROVIDER_UNHEALTHY` means a provider's credentials keep failing; its
-pushes and WhatsApp sends wait rather than fail until `PROVIDER_RECOVERED`;
-`channel` says which kind of provider it is.
+pushes, WhatsApp sends and Telegram sends wait rather than fail until `PROVIDER_RECOVERED`;
+`channel` says which kind of provider it is (`PUSH`, `WHATSAPP` or `TELEGRAM`,
+where the provider is a bot).
 
 `WHATSAPP_MESSAGE_RECEIVED` is the one a WhatsApp receiver answers: a free-text
 reply is allowed until its `reply_before`, which is WhatsApp's 24-hour window.
 After that only a template can reach the number.
 
-The SDKs expose all twenty-four — `panmail.TriggerEventMailHeld`,
+`TELEGRAM_CHAT_STATUS` with `blocked` true is the one a Telegram sender acts
+on: the person blocked the bot, or a group removed it, and sends to that chat
+fail as `BLOCKED` until they press Start again or add it back.
+
+The SDKs expose all twenty-eight — `panmail.TriggerEventMailHeld`,
 `TriggerEvent::MAIL_HELD` — checked against
 [`testdata/webhook-events.json`](../testdata/webhook-events.json), which is
 generated from the proto.
@@ -517,12 +535,14 @@ known-good vectors if you are implementing this yourself.
 `ParseWebhook` in Go and `Webhook::parse` in PHP verify exactly as above, then
 decode `data` by the event: `MailEvent`, `MailHeld`, `MailHoldOutcome`,
 `InboundMail`, `PushEvent`, `PushProviderHealth`, `WhatsAppEvent`,
-`WhatsAppInbound` or `WhatsAppTemplateStatus`. A delivery event's `type`
+`WhatsAppInbound`, `WhatsAppTemplateStatus`, `TelegramEvent`,
+`TelegramInbound` or `TelegramChatStatus`. A delivery event's `type`
 number comes back as its `Status` name, an inbound timestamp is read in either
 form, a push's short `outcome` and `platform` come back as `PushOutcome` and
 `PushPlatform` names, a WhatsApp payload's short forms come back as
-`WhatsAppMode`, `WhatsAppOutcome` and `WhatsAppStatus` names, and Unix seconds
-come back as times. `PROVIDER_*` decodes to `PushProviderHealth` for either
+`WhatsAppMode`, `WhatsAppOutcome` and `WhatsAppStatus` names, a Telegram
+payload's as `TelegramOutcome` and `TelegramFailure` names, and Unix seconds
+come back as times. `PROVIDER_*` decodes to `PushProviderHealth` for every
 channel.
 
 - **An event they have no type for is not refused.** It comes back verified,
@@ -1061,10 +1081,154 @@ procedures are in [`whatsapp.proto`](../proto/panmail/v1/whatsapp.proto).
 
 ---
 
+## Sending a Telegram message
+
+Telegram goes through the Telegram Bot API, from a bot set up in the gateway's
+console with its @BotFather token (the token stays on the gateway, sealed). A
+bot may write to a person who has pressed Start on it, to a group it is a
+member of, and to a channel where it is an admin. There are no templates and no
+reply window.
+
+### The request
+
+```
+POST https://mail.example.com/panmail.v1.TelegramService/SendTelegram
+Content-Type: application/json
+X-API-Key: <your key>
+```
+
+The key needs **`telegram:send`**, which no key gets by default.
+
+```json
+{
+  "botId": "3f1c2b7a-…",
+  "idempotencyKey": "order-1042/shipped",
+  "recipients": [
+    { "chatId": "123456789", "name": "Ana" },
+    { "chatId": "@acme_news" }
+  ],
+  "content": {
+    "type": "TELEGRAM_MEDIA_TYPE_PHOTO",
+    "text": "<b>Order A-1042</b> has shipped.",
+    "parseMode": "TELEGRAM_PARSE_MODE_HTML",
+    "mediaUrl": "https://cdn.example.com/parcel.jpg",
+    "buttons": [
+      { "buttons": [
+        { "text": "Track", "url": "https://acme.example/t/1042" },
+        { "text": "Help", "callbackData": "help:1042" }
+      ] }
+    ],
+    "silent": true
+  },
+  "name": "Shipping notices",
+  "metadata": { "order": "1042" }
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `botId` | The bot to send from. |
+| `idempotencyKey` | At most 200 bytes, not starting with `auto:` (the gateway's own). The gateway makes one up when it is empty, and then a repeat is a second send; the SDKs require it. A repeat with the same key and the same request answers with the first send and `"duplicate": true`; the same key with a different request is `already_exists`. |
+| `recipients` | 1 to 10,000, no chat twice. `chatId` is a numeric chat id (negative for a group or channel) or a public channel's `@username`; `name` is yours. |
+| `content.type` | `TEXT`, `PHOTO`, `DOCUMENT`, `VIDEO`, `AUDIO`, `VOICE` or `ANIMATION`, as `TELEGRAM_MEDIA_TYPE_…`. |
+| `content.text` | The message (at most 4,096 characters), or a file's caption (1,024). Required on a text send. |
+| `content.parseMode` | `TELEGRAM_PARSE_MODE_HTML` or `TELEGRAM_PARSE_MODE_MARKDOWN_V2`; absent is plain text. |
+| `content.mediaUrl`, `content.mediaId` | A file send has exactly one: an https link Telegram fetches, or the id `UploadTelegramMedia` returned. A text send has neither. |
+| `content.buttons` | Rows of inline buttons, each with `text` and exactly one of `url` and `callbackData` (at most 64 bytes, which comes back as a `TELEGRAM_MESSAGE_RECEIVED` of type `callback` when pressed). |
+| `content.silent`, `protectContent`, `disableLinkPreview` | No sound; no forwarding or saving; no link preview, on a text send only. |
+| `name`, `metadata` | Yours: `metadata` is echoed back in every Telegram webhook for this send. |
+
+### Uploading a file
+
+`UploadTelegramMedia` (scope **`telegram:send`**) takes
+`{"botId", "fileName", "contentType", "content"}`, `content` base64 as protobuf
+JSON spells bytes, at most 35 MB (10 MB for a photo), and answers
+`{"mediaId", "size"}`, `size` an int64 string. The file is kept seven days and
+goes to Telegram once, however many chats a send has.
+
+### The response
+
+```json
+{
+  "message": {
+    "id": "0193b2f1-…",
+    "botId": "3f1c2b7a-…",
+    "idempotencyKey": "order-1042/shipped",
+    "name": "Shipping notices",
+    "content": { "type": "TELEGRAM_MEDIA_TYPE_PHOTO", "text": "…", "parseMode": "TELEGRAM_PARSE_MODE_HTML", "mediaUrl": "…" },
+    "recipients": 2,
+    "metadata": { "order": "1042" },
+    "createdAt": "2026-12-01T10:00:02Z",
+    "deliveries": [
+      {
+        "id": "0193b2f1-…",
+        "messageId": "0193b2f1-…",
+        "botId": "3f1c2b7a-…",
+        "chatId": "123456789",
+        "chatName": "Ana",
+        "outcome": "TELEGRAM_OUTCOME_QUEUED",
+        "nextAttemptAt": "2026-12-01T10:00:02Z",
+        "createdAt": "2026-12-01T10:00:02Z"
+      }
+    ]
+  },
+  "duplicate": false
+}
+```
+
+A send is queued, not delivered. Each delivery's `outcome` is `QUEUED`,
+`SENT`, `RETRYING` or `FAILED`, arriving as `TELEGRAM_SENT` or
+`TELEGRAM_FAILED`. `SENT` is the last good state: bots get no delivery or read
+receipts. A failed delivery's `failure` says why: `BLOCKED`, `CHAT_NOT_FOUND`,
+`NOT_A_MEMBER`, `DEACTIVATED`, `BAD_REQUEST`, `UNAUTHORIZED` (the bot's token;
+the bot is paused), `UNKNOWN` (a call cut off midway, never resent in case it
+went out) or `GAVE_UP`. `telegramMessageId` is an int64, so a string. The
+response carries the first 100 deliveries.
+
+The send itself never calls Telegram: the gateway stores it and a worker sends,
+within the bot's rate limit, honouring Telegram's `retry_after`.
+
+| Code | On `SendTelegram` it means |
+| --- | --- |
+| `invalid_argument` | The request is wrong: no chats, a chat twice, text too long, a file send with no file or with both, a bad button, an `auto:` key. |
+| `not_found` | No such bot, or no such uploaded file for that bot. |
+| `already_exists` | The idempotency key was used for a different request. |
+| `unauthenticated`, `permission_denied` | The key, or its scope. |
+
+### Reading a send back
+
+`GetTelegramMessage` (`{"id": "<message id>"}`, scope **`telegram:read`**)
+answers with `{"message": {…}}`, the same message as the send's response with
+its `deliveries` as they stand now. An unknown id is `not_found`.
+
+### What the SDKs add
+
+`SendTelegram` / `sendTelegram`, `TelegramMessage` / `telegramMessage` and
+`UploadTelegramMedia` / `uploadTelegramMedia`:
+
+- A send with no idempotency key, one over 200 bytes or starting with `auto:`,
+  no bot, no chats or more than 10,000, a chat with no id, an unknown type or
+  parse mode, a text send with no text or with a file, a file send without
+  exactly one of `mediaId` and `mediaUrl`, `disableLinkPreview` on a file, or a
+  button without exactly one of a link and callback data is refused before
+  anything is sent. So are a read with no id and an upload with no bot, name or
+  content, or over 35 MB.
+- `already_exists` is the idempotency-key conflict error. Any other refusal
+  is left as the API error.
+- With transport retries turned on, a send whose outcome is unknown is asked
+  again; every send carries a key, so the repeat finds the first send. An
+  upload is never retried: a repeat would store the file twice.
+
+Bots, the inbox and its replies, file downloads and reports are the gateway
+console's and have no SDK method; their procedures are in
+[`telegram.proto`](../proto/panmail/v1/telegram.proto).
+
+---
+
 ## Generating your own client
 
 The protos are published in [`../proto`](../proto), copied verbatim from the
 gateway: the import closures of `SendEmail`, `ListEmailProviders`,
-`ListEvents`, `CheckSuppression` and `RemoveSuppression`, the push and
-WhatsApp services, and the webhook vocabulary. You do not need them to use an SDK or to POST JSON — they
+`ListEvents`, `CheckSuppression` and `RemoveSuppression`, the push,
+WhatsApp and Telegram services, and the webhook vocabulary. You do not need them to use an SDK or to POST JSON — they
 are there for the case where you would rather generate a client than write one.
