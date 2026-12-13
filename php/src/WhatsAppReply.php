@@ -49,31 +49,6 @@ final class WhatsAppReply
         if ($this->conversationId === '') {
             throw new InvalidMessageException('panmail: a WhatsApp reply needs a conversation id');
         }
-        $mediaUrl = trim($this->mediaUrl);
-        $type = strtolower(trim($this->type));
-        if ($type === '') {
-            $type = self::TEXT;
-        }
-        switch ($type) {
-            case self::TEXT:
-                if (trim($this->text) === '') {
-                    throw new InvalidMessageException('panmail: a text reply needs text');
-                }
-                if ($mediaUrl !== '') {
-                    throw new InvalidMessageException('panmail: a text reply takes no media URL');
-                }
-                break;
-            case self::IMAGE:
-            case self::DOCUMENT:
-            case self::AUDIO:
-            case self::VIDEO:
-                if (!str_starts_with($mediaUrl, 'https://')) {
-                    throw new InvalidMessageException(sprintf('panmail: a %s reply needs a public https media URL', $type));
-                }
-                break;
-            default:
-                throw new InvalidMessageException(sprintf('panmail: "%s" is not a WhatsApp reply type', $this->type));
-        }
         // Counted with PCRE rather than mbstring, which this package does
         // not require.
         $length = preg_match_all('/./su', $this->text);
@@ -88,12 +63,36 @@ final class WhatsAppReply
             ));
         }
 
-        $request = ['conversationId' => $this->conversationId, 'type' => $type];
-        if ($this->text !== '') {
-            $request['text'] = $this->text;
+        $mediaUrl = trim($this->mediaUrl);
+        $type = strtolower(trim($this->type));
+        if ($type === '') {
+            $type = self::TEXT;
         }
-        if ($mediaUrl !== '') {
-            $request['mediaUrl'] = $mediaUrl;
+        $request = ['conversationId' => $this->conversationId, 'type' => $type];
+        switch ($type) {
+            case self::TEXT:
+                if (trim($this->text) === '') {
+                    throw new InvalidMessageException('panmail: a text reply needs text');
+                }
+                if ($mediaUrl !== '') {
+                    throw new InvalidMessageException('panmail: a text reply takes no media URL');
+                }
+                $request['text'] = $this->text;
+                break;
+            case self::IMAGE:
+            case self::DOCUMENT:
+            case self::AUDIO:
+            case self::VIDEO:
+                if (!str_starts_with($mediaUrl, 'https://')) {
+                    throw new InvalidMessageException(sprintf('panmail: a %s reply needs a public https media URL', $type));
+                }
+                if ($this->text !== '') {
+                    $request['text'] = $this->text;
+                }
+                $request['mediaUrl'] = $mediaUrl;
+                break;
+            default:
+                throw new InvalidMessageException(sprintf('panmail: "%s" is not a WhatsApp reply type', $this->type));
         }
 
         return $request;
