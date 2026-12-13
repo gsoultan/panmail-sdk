@@ -1,9 +1,11 @@
 package panmail
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -216,4 +218,40 @@ func retryAfter(header http.Header) (time.Duration, bool) {
 		return 0, true
 	}
 	return time.Duration(seconds) * time.Second, true
+}
+
+// ErrWhatsAppWindowClosed reports a free WhatsApp reply after the customer's
+// 24-hour window: only an approved template can reach them now. Check it with
+// errors.Is; errors.As still finds the *APIError underneath, with the code
+// failed_precondition.
+var ErrWhatsAppWindowClosed = errors.New("panmail: the WhatsApp 24-hour window is closed; send an approved template instead")
+
+// whatsAppWindowClosedError carries the gateway's refusal and answers
+// errors.Is for ErrWhatsAppWindowClosed.
+type whatsAppWindowClosedError struct {
+	err *APIError
+}
+
+func (e *whatsAppWindowClosedError) Error() string {
+	return ErrWhatsAppWindowClosed.Error() + ": " + e.err.Error()
+}
+
+func (e *whatsAppWindowClosedError) Unwrap() error { return e.err }
+
+func (e *whatsAppWindowClosedError) Is(target error) bool { return target == ErrWhatsAppWindowClosed }
+
+// windowClosedMessage reports whether a refusal's message names the 24-hour
+// window, as "24 hours" or "24-hour".
+func windowClosedMessage(message string) bool {
+	return strings.Contains(message, "24 hour") || strings.Contains(message, "24-hour")
+}
+
+// classifyReply tells a closed window from the reply's other refusals. The
+// gateway gives it the code failed_precondition and a message naming the 24
+// hours; the code alone is not enough, since a disabled provider shares it.
+func classifyReply(apiErr *APIError, header http.Header) error {
+	if effectiveCode(apiErr) == codeFailedPrecondition && windowClosedMessage(apiErr.Message) {
+		return &whatsAppWindowClosedError{err: apiErr}
+	}
+	return classify(apiErr, header)
 }

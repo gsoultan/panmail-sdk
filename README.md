@@ -348,6 +348,11 @@ with one delivery per target, queued: what became of each arrives later as a
 key returns the first send, marked `Duplicate` / `duplicate`. Pictures and
 sounds are URLs the device fetches, never bytes in the request.
 
+**Check before you send.** `ValidatePush` / `validatePush` takes the same push
+and asks FCM to check it without delivering anything (FCM's `validate_only`).
+It returns one delivery per target, accepted or failed with FCM's error code;
+nothing is stored. It needs `push:send`, like a send.
+
 **Act on `PUSH_TOKEN_INVALID`.** Its `PushEvent` carries the whole token, and
 the gateway will not send to it again: delete it where you keep it.
 `PROVIDER_UNHEALTHY` means the provider's credentials keep failing; its pushes
@@ -355,9 +360,9 @@ wait, not fail, until `PROVIDER_RECOVERED`.
 
 ## WhatsApp
 
-WhatsApp goes through Qontak (Mekari's WhatsApp Business API), from a WhatsApp
-provider set up in the gateway's console (its Qontak credentials stay on the
-gateway). A business starts a conversation only with an approved template, so a
+WhatsApp goes through a WhatsApp provider set up in the gateway's console: Qontak
+(Mekari's WhatsApp Business API), Meta's Cloud API or Twilio. Its credentials
+stay on the gateway. A business starts a conversation only with an approved template, so a
 send names one and fills its `{{1}}`, `{{2}}`… per number. Sending needs a key
 with **`whatsapp:send`**, and reading one back **`whatsapp:read`**; neither is
 granted by default.
@@ -382,19 +387,96 @@ $result = $client->sendWhatsApp(new WhatsApp(
 ));
 ```
 
-A direct send (the default) is one Qontak call per number from the gateway's
+A direct send (the default) is one provider call per number from the gateway's
 queue. `WhatsAppModeBulk` / `WhatsAppMode::BULK` uploads the numbers as one
-contact list and sends a single broadcast, and only a bulk send can be
-scheduled with `SendAt` / `sendAt`. A send comes back queued: whether Qontak
+contact list and sends a single Qontak broadcast (Qontak providers only), and only a bulk send can be
+scheduled with `SendAt` / `sendAt`. A send comes back queued: whether the provider
 took it arrives as `WHATSAPP_ACCEPTED` or `WHATSAPP_FAILED`, and what WhatsApp
 did next (sent, delivered, read) as `WHATSAPP_STATUS`, or from
 `WhatsAppMessage` / `whatsAppMessage`. A repeat with the same key returns the
 first send, marked `Duplicate` / `duplicate`.
 
+**Finding a template.** `WhatsAppTemplates` / `whatsAppTemplates` lists a
+provider's templates as the gateway last synced them, with each one's status
+(only `APPROVED` can be sent) and how many `{{n}}` values its body takes. It
+needs `whatsapp:read`.
+
 **Customers write back.** `WHATSAPP_MESSAGE_RECEIVED` decodes to
 `WhatsAppInbound`, with `ReplyBefore`: the end of WhatsApp's 24-hour window, in
-which a free-text reply is allowed (from the console's inbox). Templates,
-providers and the inbox are the console's; the SDKs only send and read sends.
+which a free message is allowed. Answer it with `ReplyWhatsApp` /
+`replyWhatsApp`, through whichever provider the conversation came in on:
+
+```go
+msg, err := client.ReplyWhatsApp(ctx, panmail.WhatsAppReply{
+    ConversationID: inbound.ConversationID,
+    Text:           "It ships tomorrow.",
+})
+```
+
+```php
+$message = $client->replyWhatsApp(new WhatsAppReply($inbound->conversationId, 'It ships tomorrow.'));
+```
+
+A reply is text, or an image, document, audio or video from a public https URL
+(`Type` / `type` with `MediaURL` / `mediaUrl`). A reply has no idempotency key,
+so it is never retried. It needs `whatsapp:send`.
+
+**After 24 hours.** Once the customer last wrote more than 24 hours ago, nothing
+is sent: the reply fails with `ErrWhatsAppWindowClosed` (Go, check it with
+`errors.Is`) or `WhatsAppWindowClosedException` (PHP), both with the code
+`failed_precondition`. Fall back to an approved template with `SendWhatsApp` /
+`sendWhatsApp`:
+
+```go
+msg, err := client.ReplyWhatsApp(ctx, reply)
+if errors.Is(err, panmail.ErrWhatsAppWindowClosed) {
+    _, err = client.SendWhatsApp(ctx, templateSend) // an approved template
+}
+```
+
+```php
+try {
+    $message = $client->replyWhatsApp($reply);
+} catch (WhatsAppWindowClosedException) {
+    $client->sendWhatsApp($templateSend); // an approved template
+}
+```
+
+To know beforehand, read the number's history: each conversation carries
+`WindowOpen` / `windowOpen` and `WindowClosesAt` / `windowClosesAt`.
+
+**History and search.** `WhatsAppHistory` / `whatsAppHistory` returns everything
+said to and by one number, newest first: template sends with their template
+name, status and failure reason, the customer's messages and your replies, also
+after the window closed. `SearchWhatsApp` / `searchWhatsAppMessages` finds chat
+messages by their words, or by part of a customer's name or number. Both need
+`whatsapp:read`.
+
+```go
+h, err := client.WhatsAppHistory(ctx, panmail.WhatsAppHistoryQuery{ProviderID: providerID, Number: "6281234567890"})
+open, until := h.WindowOpen(providerID)
+hits, err := client.SearchWhatsApp(ctx, "", "invoice", 20)
+```
+
+```php
+$history = $client->whatsAppHistory('6281234567890', $providerId);
+$open = $history->openWindow($providerId); // null once only a template reaches them
+$hits = $client->searchWhatsAppMessages('invoice', '', 20);
+```
+
+**A number without WhatsApp.** The send is accepted, then WhatsApp reports it
+failed: the delivery's `Status` is `FAILED` and its `ErrorMessage` reads "Not on
+WhatsApp: this number cannot receive WhatsApp messages", in `WhatsAppMessage`,
+the history and the `WHATSAPP_STATUS` webhook. It is not retried.
+
+**Attachments through Qontak.** Qontak sends files from its own storage. The
+gateway uploads any https link in a Qontak send or reply there first; to send a
+file you hold rather than host, upload it with `UploadWhatsAppMedia` /
+`uploadWhatsAppMedia` (at most 40 MiB, `whatsapp:send`) and send the URL it
+returns. Meta and Twilio fetch a link themselves, and refuse an upload with
+`failed_precondition`.
+
+Providers, numbers and template submission stay in the console.
 
 ## Is the gateway ready?
 

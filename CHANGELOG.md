@@ -10,10 +10,36 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **WhatsApp history, search, uploads and the 24-hour window** —
+  `Client.WhatsAppHistory` / `$client->whatsAppHistory()` reads everything said
+  to and by one number (template sends with their status and failure reason,
+  the customer's messages, replies), with each conversation's `WindowOpen` and
+  `WindowClosesAt`. `Client.SearchWhatsApp` /
+  `$client->searchWhatsAppMessages()` finds chat messages by their words or a
+  customer's name or number (both `whatsapp:read`).
+  `Client.UploadWhatsAppMedia` / `$client->uploadWhatsAppMedia()` puts a file
+  on Qontak's storage and returns its URL (`whatsapp:send`). A reply after the
+  24-hour window is now `ErrWhatsAppWindowClosed` (Go, `errors.Is`; the
+  `*APIError` is still underneath) or `WhatsAppWindowClosedException` (PHP,
+  an `ApiException`). Needs a gateway with the WhatsApp history change.
+
+- **Checking a push, answering a customer, finding a template** —
+  `Client.ValidatePush` / `$client->validatePush()` asks FCM to check a push
+  without delivering it and returns each target's outcome (`push:send`).
+  `Client.ReplyWhatsApp` / `$client->replyWhatsApp()` sends a free text or
+  media message into a conversation inside WhatsApp's 24-hour window, through
+  the provider the conversation came in on, and returns it as a
+  `WhatsAppChatMessage` with its `WhatsAppDirection`; it is never retried
+  (`whatsapp:send`). `Client.WhatsAppTemplates` /
+  `$client->whatsAppTemplates()` lists a provider's synced templates as
+  `WhatsAppTemplate` (`whatsapp:read`). All three need a gateway with the
+  WhatsApp providers change (Qontak, Meta's Cloud API or Twilio).
+
 - **WhatsApp** — `Client.SendWhatsApp` and `Client.WhatsAppMessage` in Go,
   `$client->sendWhatsApp()` and `$client->whatsAppMessage()` in PHP, sending an
-  approved template through a gateway's Qontak WhatsApp provider to one number
-  or many (`DIRECT`, or `BULK` as one Qontak broadcast, which may be scheduled)
+  approved template through a gateway's WhatsApp provider (Qontak, Meta's Cloud API or
+  Twilio) to one number or many (`DIRECT`, or `BULK` as one Qontak broadcast
+  for Qontak providers, which may be scheduled)
   and reading a send back. Every send needs an idempotency key; a reused one is
   `IdempotencyKeyConflictError` / `IdempotencyKeyConflictException`, and with
   transport retries on, a send whose outcome is unknown is asked again.

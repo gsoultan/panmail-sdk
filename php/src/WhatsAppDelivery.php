@@ -14,7 +14,7 @@ final class WhatsAppDelivery
         public readonly string $toNumber,
         public readonly string $toName,
 
-        /** A WhatsAppOutcome constant: whether Qontak took it. */
+        /** A WhatsAppOutcome constant: whether the provider took it. */
         public readonly string $outcome,
 
         /** A WhatsAppStatus constant: what WhatsApp reported next. */
@@ -25,7 +25,7 @@ final class WhatsAppDelivery
         /** When a queued or retrying delivery is due. */
         public readonly ?\DateTimeImmutable $nextAttemptAt,
 
-        /** Qontak's broadcast id and WhatsApp's own message id. */
+        /** The provider's id for the send (Qontak broadcast, Meta wamid or Twilio SID) and WhatsApp's own message id. */
         public readonly string $broadcastId,
         public readonly string $whatsappMessageId,
         public readonly int $httpStatus,
