@@ -449,3 +449,95 @@ func TestTelegramConstantsMatchTheSharedFixtures(t *testing.T) {
 		"GAVE_UP":        string(panmail.TelegramFailureGaveUp),
 	})
 }
+
+func TestSendTelegramStopsRetryingAtTheDeadline(t *testing.T) {
+	g := flakyGateway(t, func(http.ResponseWriter, int) { drop() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	_, err := g.client(t, panmail.WithTransportRetries(100)).SendTelegram(ctx, orderShipped())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want it to say the deadline ended it", err)
+	}
+}
+
+func TestSendTelegramRefusesTooManyChats(t *testing.T) {
+	g := respond(t, func(w http.ResponseWriter, _ int) { writeJSON(w, http.StatusOK, telegramQueued("m1")) })
+	send := orderShipped()
+	send.Recipients = make([]panmail.TelegramRecipient, 10_001)
+	for i := range send.Recipients {
+		send.Recipients[i] = panmail.TelegramRecipient{ChatID: "1"}
+	}
+
+	if _, err := client(t, g).SendTelegram(context.Background(), send); err == nil {
+		t.Fatal("SendTelegram accepted 10,001 chats")
+	}
+	if g.calls != 0 {
+		t.Errorf("the gateway was called %d times", g.calls)
+	}
+}
+
+func TestTelegramMessageReportsWhatWentWrong(t *testing.T) {
+	refused := respond(t, func(w http.ResponseWriter, _ int) { refuse(w, http.StatusNotFound, "not_found", "no such send") })
+	if _, err := client(t, refused).TelegramMessage(context.Background(), "m1"); err == nil {
+		t.Error("TelegramMessage took a refusal for an answer")
+	}
+
+	empty := respond(t, func(w http.ResponseWriter, _ int) { writeJSON(w, http.StatusOK, map[string]any{}) })
+	if _, err := client(t, empty).TelegramMessage(context.Background(), "m1"); err == nil {
+		t.Error("TelegramMessage took an answer without the send")
+	}
+}
+
+func TestUploadTelegramMediaReportsWhatWentWrong(t *testing.T) {
+	cases := map[string]func(w http.ResponseWriter, _ int){
+		"a refusal": func(w http.ResponseWriter, _ int) {
+			refuse(w, http.StatusBadRequest, "invalid_argument", "the file is too large")
+		},
+		"no id": func(w http.ResponseWriter, _ int) { writeJSON(w, http.StatusOK, map[string]any{"size": "5"}) },
+		"a size of words": func(w http.ResponseWriter, _ int) {
+			writeJSON(w, http.StatusOK, map[string]any{"mediaId": "m", "size": "five"})
+		},
+		"a size of a bool": func(w http.ResponseWriter, _ int) {
+			writeJSON(w, http.StatusOK, map[string]any{"mediaId": "m", "size": true})
+		},
+	}
+	for name, handler := range cases {
+		t.Run(name, func(t *testing.T) {
+			g := respond(t, handler)
+			if _, err := client(t, g).UploadTelegramMedia(context.Background(), "b", "a.pdf", "", []byte("x")); err == nil {
+				t.Fatal("UploadTelegramMedia took it for an answer")
+			}
+		})
+	}
+}
+
+// The gateway sends a size as a string, as protobuf JSON does for int64, but
+// a number is read too.
+func TestUploadTelegramMediaReadsANumericSize(t *testing.T) {
+	g := respond(t, func(w http.ResponseWriter, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"mediaId": "m", "size": 7})
+	})
+	media, err := client(t, g).UploadTelegramMedia(context.Background(), "b", "a.pdf", "", []byte("x"))
+	if err != nil {
+		t.Fatalf("UploadTelegramMedia: %v", err)
+	}
+	if media.Size != 7 {
+		t.Errorf("size = %d, want 7", media.Size)
+	}
+}
+
+func TestParseWebhookRefusesATelegramPayloadItDoesNotKnow(t *testing.T) {
+	for _, event := range []panmail.TriggerEvent{
+		panmail.TriggerEventTelegramSent,
+		panmail.TriggerEventTelegramMessageReceived,
+		panmail.TriggerEventTelegramChatStatus,
+	} {
+		t.Run(string(event), func(t *testing.T) {
+			if _, err := parse(t, envelopeWith(t, event, map[string]any{"chat_id": 5})); err == nil {
+				t.Error("ParseWebhook read a chat id that is a number, not text")
+			}
+		})
+	}
+}
