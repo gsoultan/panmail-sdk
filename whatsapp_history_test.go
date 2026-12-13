@@ -180,3 +180,71 @@ func TestUploadWhatsAppMediaChecksTheFile(t *testing.T) {
 		t.Error("the gateway was called")
 	}
 }
+
+func TestErrWhatsAppWindowClosedSaysWhatToDo(t *testing.T) {
+	g := respond(t, func(w http.ResponseWriter, _ int) {
+		refuse(w, http.StatusBadRequest, "failed_precondition", windowClosedText)
+	})
+	_, err := client(t, g).ReplyWhatsApp(context.Background(), panmail.WhatsAppReply{ConversationID: "c1", Text: "Hello"})
+	if err == nil || !strings.Contains(err.Error(), "send an approved template") || !strings.Contains(err.Error(), "24 hours ago") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSearchWhatsAppSkipsAHitWithoutItsMessage(t *testing.T) {
+	g := respond(t, func(w http.ResponseWriter, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"hits": []any{
+			map[string]any{"conversation": map[string]any{"id": "c1"}},
+			map[string]any{"message": map[string]any{"id": "cm2", "text": "paid"}},
+		}})
+	})
+	hits, err := client(t, g).SearchWhatsApp(context.Background(), "p1", "paid", 0)
+	if err != nil {
+		t.Fatalf("SearchWhatsApp: %v", err)
+	}
+	if b := g.bodies[0]; b["providerId"] != "p1" || b["pageSize"] != nil {
+		t.Errorf("body = %v", b)
+	}
+	if len(hits) != 1 || hits[0].Message.ID != "cm2" || hits[0].Conversation.ID != "" ||
+		hits[0].Message.Status != panmail.WhatsAppStatusUnspecified {
+		t.Errorf("hits = %+v", hits)
+	}
+}
+
+func TestWhatsAppReadsPassARefusalOn(t *testing.T) {
+	g := respond(t, func(w http.ResponseWriter, _ int) {
+		refuse(w, http.StatusNotFound, "not_found", "no such provider")
+	})
+	c := client(t, g)
+	ctx := context.Background()
+	for name, run := range map[string]func() error{
+		"history": func() error {
+			_, err := c.WhatsAppHistory(ctx, panmail.WhatsAppHistoryQuery{Number: "6281234567890"})
+			return err
+		},
+		"search": func() error { _, err := c.SearchWhatsApp(ctx, "", "invoice", 0); return err },
+		"upload": func() error { _, err := c.UploadWhatsAppMedia(ctx, "p1", "a.pdf", []byte("x")); return err },
+	} {
+		var apiErr *panmail.APIError
+		if err := run(); !errors.As(err, &apiErr) || apiErr.Code != "not_found" {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestUploadWhatsAppMediaRefusesAnAnswerWithoutTheURL(t *testing.T) {
+	g := respond(t, func(w http.ResponseWriter, _ int) { writeJSON(w, http.StatusOK, map[string]any{}) })
+	if _, err := client(t, g).UploadWhatsAppMedia(context.Background(), "p1", "a.pdf", []byte("x")); err == nil {
+		t.Fatal("an answer without a URL was taken")
+	}
+}
+
+func TestUploadWhatsAppMediaRefusesALargeFile(t *testing.T) {
+	g := accepts(t)
+	if _, err := client(t, g).UploadWhatsAppMedia(context.Background(), "p1", "a.pdf", make([]byte, 40<<20+1)); err == nil {
+		t.Fatal("a file over 40 MiB was taken")
+	}
+	if len(g.requests) != 0 {
+		t.Error("the gateway was called")
+	}
+}
