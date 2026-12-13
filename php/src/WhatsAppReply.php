@@ -86,9 +86,9 @@ final class WhatsAppReply
                 if (!str_starts_with($mediaUrl, 'https://')) {
                     throw new InvalidMessageException(sprintf('panmail: a %s reply needs a public https media URL', $type));
                 }
-                if ($this->text !== '') {
-                    $request['text'] = $this->text;
-                }
+                // The caption, empty when there is none: the gateway reads an
+                // empty string as no caption.
+                $request['text'] = $this->text;
                 $request['mediaUrl'] = $mediaUrl;
                 break;
             default:
