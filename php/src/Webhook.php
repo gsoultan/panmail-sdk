@@ -181,6 +181,11 @@ final class Webhook
                 TriggerEvent::PUSH_TOKEN_INVALID => WebhookData::pushEvent($webhook->data),
                 TriggerEvent::PROVIDER_UNHEALTHY,
                 TriggerEvent::PROVIDER_RECOVERED => WebhookData::pushProviderHealth($webhook->data),
+                TriggerEvent::WHATSAPP_ACCEPTED,
+                TriggerEvent::WHATSAPP_FAILED,
+                TriggerEvent::WHATSAPP_STATUS => WebhookData::whatsAppEvent($webhook->data),
+                TriggerEvent::WHATSAPP_MESSAGE_RECEIVED => WebhookData::whatsAppInbound($webhook->data),
+                TriggerEvent::WHATSAPP_TEMPLATE_STATUS => WebhookData::whatsAppTemplateStatus($webhook->data),
                 default => null,
             };
         } catch (\UnexpectedValueException $e) {

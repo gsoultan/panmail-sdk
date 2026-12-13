@@ -391,7 +391,10 @@ one body of each shape, byte for byte as the gateway built it.
 | `MAIL_RELEASED`, `MAIL_QUARANTINE_REJECTED`, `MAIL_EXPIRED` | how a hold ended | `id`, `direction`, `message_id`¹, `rule_id`¹, `rule_name`, `from`, `recipients`, `subject`, `held_at`, `decided_at`, `reviewed_by`¹, `note`¹ — no reviewer on an expiry |
 | `MAIL_INBOUND` | an inbound message | `id`¹, `tenant_id`¹, `from`¹, `to`¹, `subject`¹, `body_html`¹, `body_text`¹, `timestamp` (`{seconds, nanos}`)¹, `headers`¹ |
 | `PUSH_ACCEPTED`, `PUSH_RETRYING`, `PUSH_FAILED`, `PUSH_TOKEN_INVALID` | one push to one target | `message_id`, `delivery_id`, `provider_id`, `recipient_id`¹, `target_kind` (`TOKEN`/`TOPIC`/`CONDITION`), `token`¹ (the **full** device token), `topic`¹, `condition`¹, `target_display`, `platform`¹ (`ANDROID`/`IOS`/`WEB`), `outcome` (short form, `ACCEPTED`), `attempts`, `error_code`¹, `error_message`¹, `blame`¹, `fcm_message_id`¹, `next_attempt_at`¹ (Unix seconds), `skipped_known_invalid`¹, `metadata`¹ |
-| `PROVIDER_UNHEALTHY`, `PROVIDER_RECOVERED` | a push provider's health | `provider_id`, `provider_name`, `channel` (`PUSH`), `health` (`HEALTHY`/`UNHEALTHY`), `since` (Unix seconds), `reason`¹ |
+| `WHATSAPP_ACCEPTED`, `WHATSAPP_FAILED`, `WHATSAPP_STATUS` | one WhatsApp send, or one number of it | `message_id`, `delivery_id`¹, `provider_id`, `mode` (`DIRECT`/`BULK`), `template_name`¹, `to_number`¹, `to_name`¹, `recipients`¹ (a bulk send's count), `outcome` (short form, `ACCEPTED`), `status`¹ (short form, `READ`), `broadcast_id`¹, `whatsapp_message_id`¹, `attempts`¹, `error_message`¹, `metadata`¹ |
+| `WHATSAPP_MESSAGE_RECEIVED` | a customer writing in | `provider_id`, `conversation_id`, `message_id`, `room_id`¹, `from`, `name`¹, `type` (`text`, `image`, …), `text`¹, `media_url`¹, `reply_before`¹ (Unix seconds), `received_at` (Unix seconds) |
+| `WHATSAPP_TEMPLATE_STATUS` | WhatsApp's review of a template | `provider_id`, `template_id`, `name`, `language`, `category`¹, `status` (`APPROVED`, `REJECTED`, …) |
+| `PROVIDER_UNHEALTHY`, `PROVIDER_RECOVERED` | a push or WhatsApp provider's health | `provider_id`, `provider_name`, `channel` (`PUSH`/`WHATSAPP`), `health` (`HEALTHY`/`UNHEALTHY`), `since` (Unix seconds), `reason`¹ |
 
 ¹ Left out when empty.
 
@@ -407,6 +410,13 @@ A push payload spells its `outcome` and `platform` **short**: `ACCEPTED`, not
 a push response carries, so one constant compares against both.
 `PUSH_DELIVERED` is in the enum and never sent: FCM reports nothing after it
 accepts a push.
+
+A WhatsApp payload does the same with its `mode`, `outcome` and `status`:
+`DIRECT`, `ACCEPTED`, `READ`. The SDKs turn them into the full names
+(`WHATS_APP_SEND_MODE_DIRECT`, `WHATS_APP_OUTCOME_ACCEPTED`,
+`WHATS_APP_STATUS_READ`). A bulk send's `WHATSAPP_ACCEPTED` and
+`WHATSAPP_FAILED` are about the whole broadcast, so they carry `recipients`
+and no `delivery_id` or `to_number`.
 
 ### The event vocabulary
 
@@ -427,6 +437,10 @@ WEBHOOK_TRIGGER_EVENT_PUSH_ACCEPTED   WEBHOOK_TRIGGER_EVENT_PUSH_TOKEN_INVALID
 WEBHOOK_TRIGGER_EVENT_PUSH_DELIVERED  WEBHOOK_TRIGGER_EVENT_PROVIDER_UNHEALTHY
 WEBHOOK_TRIGGER_EVENT_PUSH_RETRYING   WEBHOOK_TRIGGER_EVENT_PROVIDER_RECOVERED
 WEBHOOK_TRIGGER_EVENT_PUSH_FAILED
+
+WEBHOOK_TRIGGER_EVENT_WHATSAPP_ACCEPTED  WEBHOOK_TRIGGER_EVENT_WHATSAPP_MESSAGE_RECEIVED
+WEBHOOK_TRIGGER_EVENT_WHATSAPP_FAILED    WEBHOOK_TRIGGER_EVENT_WHATSAPP_TEMPLATE_STATUS
+WEBHOOK_TRIGGER_EVENT_WHATSAPP_STATUS
 ```
 
 > **Do not match on `mail.bounced`.** Dotted names appear in the gateway's own
@@ -448,9 +462,14 @@ says a review queue went unwatched.
 dead (the app was uninstalled, or the token rotated), the payload carries the
 whole token, and the gateway will not send to it again. Delete it where you
 keep it. `PROVIDER_UNHEALTHY` means a provider's credentials keep failing; its
-pushes wait rather than fail until `PROVIDER_RECOVERED`.
+pushes and WhatsApp sends wait rather than fail until `PROVIDER_RECOVERED`;
+`channel` says which kind of provider it is.
 
-The SDKs expose all nineteen — `panmail.TriggerEventMailHeld`,
+`WHATSAPP_MESSAGE_RECEIVED` is the one a WhatsApp receiver answers: a free-text
+reply is allowed until its `reply_before`, which is WhatsApp's 24-hour window.
+After that only a template can reach the number.
+
+The SDKs expose all twenty-four — `panmail.TriggerEventMailHeld`,
 `TriggerEvent::MAIL_HELD` — checked against
 [`testdata/webhook-events.json`](../testdata/webhook-events.json), which is
 generated from the proto.
@@ -497,10 +516,14 @@ known-good vectors if you are implementing this yourself.
 
 `ParseWebhook` in Go and `Webhook::parse` in PHP verify exactly as above, then
 decode `data` by the event: `MailEvent`, `MailHeld`, `MailHoldOutcome`,
-`InboundMail`, `PushEvent` or `PushProviderHealth`. A delivery event's `type`
+`InboundMail`, `PushEvent`, `PushProviderHealth`, `WhatsAppEvent`,
+`WhatsAppInbound` or `WhatsAppTemplateStatus`. A delivery event's `type`
 number comes back as its `Status` name, an inbound timestamp is read in either
 form, a push's short `outcome` and `platform` come back as `PushOutcome` and
-`PushPlatform` names, and Unix seconds come back as times.
+`PushPlatform` names, a WhatsApp payload's short forms come back as
+`WhatsAppMode`, `WhatsAppOutcome` and `WhatsAppStatus` names, and Unix seconds
+come back as times. `PROVIDER_*` decodes to `PushProviderHealth` for either
+channel.
 
 - **An event they have no type for is not refused.** It comes back verified,
   with no payload and the raw data alongside. The gateway adds events, and a
@@ -902,10 +925,146 @@ token itself is never sent back, only `targetDisplay`.
 
 ---
 
+## Sending a WhatsApp message
+
+WhatsApp goes through Qontak (Mekari's WhatsApp Business API), from a WhatsApp
+provider configured on the gateway: one WhatsApp number, whose Qontak
+credentials stay there. A business may only *start* a conversation with an
+approved template, so a send names a template and fills in its placeholders;
+free text is only a reply inside a customer's 24-hour window, and that is the
+gateway console's inbox, not this procedure.
+
+### The request
+
+```
+POST https://mail.example.com/panmail.v1.WhatsAppService/SendWhatsApp
+Content-Type: application/json
+X-API-Key: <your key>
+```
+
+The key needs **`whatsapp:send`**, which no key gets by default.
+
+```json
+{
+  "providerId": "3f1c2b7a-…",
+  "templateId": "0193b2f1-…",
+  "language": "id",
+  "idempotencyKey": "invoice-1042/ready",
+  "recipients": [
+    { "number": "6281234567890", "name": "Ana", "values": ["Ana", "INV-1042"] }
+  ],
+  "mode": "WHATS_APP_SEND_MODE_DIRECT",
+  "name": "Invoice ready",
+  "metadata": { "invoice": "1042" }
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `providerId` | The WhatsApp number to send from. |
+| `templateId`, `language` | An **approved** template of that number's, as the gateway stores it (the console lists them, synced from Qontak). Empty `language` takes the template's. |
+| `idempotencyKey` | At most 200 bytes. The gateway makes one up when it is empty, and then a repeat is a second send; the SDKs require it. A repeat with the same key and the same request answers with the first send and `"duplicate": true`; the same key with a different request is `already_exists`. |
+| `recipients` | At least one, no number twice. `number` in international form with no `+` (`6281…`); `values` fill the template body's `{{1}}`, `{{2}}`, … in order, exactly as many as the template has. |
+| `mode` | `WHATS_APP_SEND_MODE_DIRECT` (the default) sends one Qontak call per number through the gateway's queue, retried on its own. `WHATS_APP_SEND_MODE_BULK` uploads the numbers as one Qontak contact list and sends one broadcast. |
+| `name` | Yours, for finding the send later. A bulk send's broadcast carries it. |
+| `headerFormat`, `headerParams`, `buttons` | Only for a template with a header (`IMAGE`, `VIDEO`, `DOCUMENT`, `TEXT`) or dynamic buttons: `headerParams` are `{key, value, filename}`, `buttons` are `{index, type, value}`. |
+| `sendAt` | Schedules a **bulk** send, at most 30 days ahead (RFC 3339). On a direct send it is `invalid_argument`. |
+| `metadata` | Yours: echoed back in every WhatsApp webhook for this send. |
+
+### The response
+
+```json
+{
+  "message": {
+    "id": "0193b2f1-…",
+    "providerId": "3f1c2b7a-…",
+    "idempotencyKey": "invoice-1042/ready",
+    "name": "Invoice ready",
+    "mode": "WHATS_APP_SEND_MODE_DIRECT",
+    "templateId": "0193b2f1-…",
+    "templateName": "invoice_ready",
+    "language": "id",
+    "recipients": 1,
+    "metadata": { "invoice": "1042" },
+    "createdAt": "2026-12-01T10:00:02Z",
+    "deliveries": [
+      {
+        "id": "0193b2f1-…",
+        "messageId": "0193b2f1-…",
+        "providerId": "3f1c2b7a-…",
+        "toNumber": "6281234567890",
+        "toName": "Ana",
+        "outcome": "WHATS_APP_OUTCOME_QUEUED",
+        "status": "WHATS_APP_STATUS_UNSPECIFIED",
+        "attempts": 0,
+        "nextAttemptAt": "2026-12-01T10:00:02Z",
+        "createdAt": "2026-12-01T10:00:02Z"
+      }
+    ]
+  },
+  "duplicate": false
+}
+```
+
+A send is queued, not delivered. There are two things to follow, and they are
+different:
+
+- **`outcome`** is whether Qontak took the send: `QUEUED`, `ACCEPTED`,
+  `RETRYING` or `FAILED`. It arrives as `WHATSAPP_ACCEPTED` or
+  `WHATSAPP_FAILED`.
+- **`status`** is what WhatsApp did with it afterwards: `PENDING`, `SENT`,
+  `DELIVERED`, `READ` or `FAILED`, arriving as `WHATSAPP_STATUS`. It stays
+  `UNSPECIFIED` until WhatsApp says something.
+
+A direct send has one delivery per number. A bulk send's deliveries fill in as
+WhatsApp reports each number; until then the message's `bulkState`
+(`WHATS_APP_BULK_STATE_UPLOADING`, `IMPORTING`, `SENT`, `FAILED`) and
+`bulkError` say how the broadcast is going.
+
+The send itself never calls Qontak: the gateway stores it and answers, and a
+worker makes the calls. So nothing Qontak says is a refusal of `SendWhatsApp`;
+it arrives as `WHATSAPP_FAILED` instead. Qontak's answer to a call that timed
+out is unknown, and the gateway does not
+guess: it retries only a call that provably never left, and marks the rest
+`FAILED` with "outcome unknown" rather than risk sending a WhatsApp twice.
+
+| Code | On `SendWhatsApp` it means |
+| --- | --- |
+| `invalid_argument` | The request is wrong: no recipients, a number given twice, the wrong count of `values` for the template, a value WhatsApp refuses (empty, multi-line), a template that is not approved, or `sendAt` on a direct send or more than 30 days ahead. |
+| `not_found` | No such provider or template in the tenant, an empty id included. |
+| `already_exists` | The idempotency key was used for a different request. |
+| `unauthenticated`, `permission_denied` | The key, or its scope. |
+
+### Reading a send back
+
+`GetWhatsAppMessage` (`{"id": "<message id>"}`, scope **`whatsapp:read`**)
+answers with `{"message": {…}}`, the same message as the send's response with
+its `deliveries` as they stand now. An unknown id is `not_found`.
+
+### What the SDKs add
+
+`SendWhatsApp` / `sendWhatsApp` and `WhatsAppMessage` / `whatsAppMessage`:
+
+- A send with no idempotency key, one over 200 bytes, no provider, no
+  template, no recipients, a recipient with no number, an unknown mode, or a
+  `sendAt` on a direct send is refused before anything is sent, and so is a
+  read with no id.
+- `already_exists` is the idempotency-key conflict error, as on the mail send.
+  Any other refusal is left as the API error.
+- With transport retries turned on, a send whose outcome is unknown is asked
+  again. Every send carries a key, so the repeat finds the first send.
+- `sendAt` is written as RFC 3339 in UTC, whatever zone the caller's time is in.
+
+The rest of the WhatsApp service (providers, templates, the inbox and its
+replies, reports) is the gateway console's and has no SDK method; its
+procedures are in [`whatsapp.proto`](../proto/panmail/v1/whatsapp.proto).
+
+---
+
 ## Generating your own client
 
 The protos are published in [`../proto`](../proto), copied verbatim from the
 gateway: the import closures of `SendEmail`, `ListEmailProviders`,
-`ListEvents`, `CheckSuppression` and `RemoveSuppression`, and the webhook
-vocabulary. You do not need them to use an SDK or to POST JSON — they
+`ListEvents`, `CheckSuppression` and `RemoveSuppression`, the push and
+WhatsApp services, and the webhook vocabulary. You do not need them to use an SDK or to POST JSON — they
 are there for the case where you would rather generate a client than write one.

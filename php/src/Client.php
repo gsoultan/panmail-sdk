@@ -127,6 +127,8 @@ final class Client
      */
     private const SEND_PUSH_PROCEDURE = '/panmail.v1.PushService/SendPush';
     private const GET_PUSH_MESSAGE_PROCEDURE = '/panmail.v1.PushService/GetPushMessage';
+    private const SEND_WHATSAPP_PROCEDURE = '/panmail.v1.WhatsAppService/SendWhatsApp';
+    private const GET_WHATSAPP_MESSAGE_PROCEDURE = '/panmail.v1.WhatsAppService/GetWhatsAppMessage';
 
     private const READY_PATH = '/readyz';
 
@@ -407,6 +409,143 @@ final class Client
         }
 
         return $out;
+    }
+
+    /**
+     * Queues a WhatsApp template send and returns once the gateway has it
+     * stored. A direct send's deliveries start WhatsAppOutcome::QUEUED; a bulk
+     * send is one Qontak broadcast, whose progress is the message's bulkState.
+     * What became of each number arrives later through the WHATSAPP_* webhooks.
+     *
+     * The key needs the whatsapp:send scope. A send whose outcome is unknown is
+     * asked again only with the transportRetries option; every send carries a
+     * key, so the repeat finds the first one rather than sending a second.
+     *
+     * @throws InvalidMessageException         what the gateway would refuse, or a send that cannot be encoded
+     * @throws IdempotencyKeyConflictException the key was used for a different send
+     * @throws AuthException                   the key was missing, rejected, or lacks whatsapp:send
+     * @throws ApiException                    any other refusal; nothing here is a suppressed recipient,
+     *                                         so a failed_precondition is never read as one
+     * @throws TransportException              the request did not complete, or the answer held no send
+     */
+    public function sendWhatsApp(WhatsApp $send): WhatsAppResult
+    {
+        $body = self::encodeRequest($send->toArray(), 'the WhatsApp send');
+
+        $retries = 0;
+        for (;;) {
+            try {
+                $decoded = $this->exchange(
+                    self::SEND_WHATSAPP_PROCEDURE,
+                    $body,
+                    $this->classifyWhatsApp(...),
+                    'a WhatsApp send result'
+                );
+                $m = $decoded['message'] ?? null;
+                if (!is_array($m)) {
+                    throw new TransportException('panmail: the gateway answered without the WhatsApp send');
+                }
+
+                return new WhatsAppResult(
+                    message: self::whatsAppMessageOf($m),
+                    duplicate: ($decoded['duplicate'] ?? false) === true,
+                );
+            } catch (UnknownOutcome $unknown) {
+                if ($retries >= $this->transportRetries) {
+                    throw $unknown->error;
+                }
+                usleep(self::transportBackoffMicros($retries));
+                $retries++;
+            }
+        }
+    }
+
+    /**
+     * Reads a WhatsApp send back: its deliveries as they stand now. The key
+     * needs the whatsapp:read scope. Nothing is retried; reading changes
+     * nothing.
+     *
+     * @throws InvalidMessageException no message id
+     * @throws AuthException           the key was missing, rejected, or lacks whatsapp:read
+     * @throws ApiException            any other refusal; an unknown id is not_found
+     * @throws TransportException      the request did not complete, or the answer held no send
+     */
+    public function whatsAppMessage(string $messageId): WhatsAppMessage
+    {
+        if ($messageId === '') {
+            throw new InvalidMessageException('panmail: a WhatsApp message id is required');
+        }
+        $body = self::encodeRequest(['id' => $messageId], 'the WhatsApp message id');
+        $decoded = $this->post(self::GET_WHATSAPP_MESSAGE_PROCEDURE, $body, $this->classify(...), 'a WhatsApp send');
+
+        $m = $decoded['message'] ?? null;
+        if (!is_array($m)) {
+            throw new TransportException('panmail: the gateway answered without the WhatsApp send');
+        }
+
+        return self::whatsAppMessageOf($m);
+    }
+
+    /**
+     * A WhatsAppMessage from protobuf JSON, which leaves a zero value out.
+     *
+     * @param array<mixed> $m
+     */
+    private static function whatsAppMessageOf(array $m): WhatsAppMessage
+    {
+        $metadata = [];
+        $raw = $m['metadata'] ?? [];
+        foreach (is_array($raw) ? $raw : [] as $key => $value) {
+            $metadata[(string) $key] = self::text($value);
+        }
+        $deliveries = [];
+        $listed = $m['deliveries'] ?? [];
+        foreach (is_array($listed) ? $listed : [] as $d) {
+            if (!is_array($d)) {
+                continue;
+            }
+            $outcome = self::text($d['outcome'] ?? '');
+            $status = self::text($d['status'] ?? '');
+            $deliveries[] = new WhatsAppDelivery(
+                id: self::text($d['id'] ?? ''),
+                messageId: self::text($d['messageId'] ?? ''),
+                providerId: self::text($d['providerId'] ?? ''),
+                toNumber: self::text($d['toNumber'] ?? ''),
+                toName: self::text($d['toName'] ?? ''),
+                outcome: $outcome === '' ? WhatsAppOutcome::UNSPECIFIED : $outcome,
+                status: $status === '' ? WhatsAppStatus::UNSPECIFIED : $status,
+                statusAt: self::timestamp($d['statusAt'] ?? null),
+                attempts: (int) self::text($d['attempts'] ?? 0),
+                nextAttemptAt: self::timestamp($d['nextAttemptAt'] ?? null),
+                broadcastId: self::text($d['broadcastId'] ?? ''),
+                whatsappMessageId: self::text($d['whatsappMessageId'] ?? ''),
+                httpStatus: (int) self::text($d['httpStatus'] ?? 0),
+                errorMessage: self::text($d['errorMessage'] ?? ''),
+                createdAt: self::timestamp($d['createdAt'] ?? null),
+                updatedAt: self::timestamp($d['updatedAt'] ?? null),
+            );
+        }
+        $mode = self::text($m['mode'] ?? '');
+        $bulk = self::text($m['bulkState'] ?? '');
+
+        return new WhatsAppMessage(
+            id: self::text($m['id'] ?? ''),
+            providerId: self::text($m['providerId'] ?? ''),
+            idempotencyKey: self::text($m['idempotencyKey'] ?? ''),
+            name: self::text($m['name'] ?? ''),
+            mode: $mode === '' ? WhatsAppMode::UNSPECIFIED : $mode,
+            templateId: self::text($m['templateId'] ?? ''),
+            templateName: self::text($m['templateName'] ?? ''),
+            language: self::text($m['language'] ?? ''),
+            recipients: (int) self::text($m['recipients'] ?? 0),
+            broadcastId: self::text($m['broadcastId'] ?? ''),
+            bulkState: $bulk === '' ? 'WHATS_APP_BULK_STATE_UNSPECIFIED' : $bulk,
+            bulkError: self::text($m['bulkError'] ?? ''),
+            sendAt: self::timestamp($m['sendAt'] ?? null),
+            metadata: $metadata,
+            createdAt: self::timestamp($m['createdAt'] ?? null),
+            deliveries: $deliveries,
+        );
     }
 
     /**
@@ -1020,6 +1159,25 @@ final class Client
         if ($code === 'already_exists') {
             return new IdempotencyKeyConflictException(
                 "panmail: the idempotency key was already used for a different push: $message",
+                $code,
+                $response->status
+            );
+        }
+
+        return self::classifyCode($code, $message, $response->status);
+    }
+
+    /**
+     * The WhatsApp send's reading of a refusal: already_exists is a reused
+     * key. Nothing on this procedure is a suppressed recipient, so a
+     * failed_precondition is left an ApiException rather than read as one.
+     */
+    private function classifyWhatsApp(Response $response): ApiException
+    {
+        [$code, $message] = self::refusalOf($response);
+        if ($code === 'already_exists') {
+            return new IdempotencyKeyConflictException(
+                "panmail: the idempotency key was already used for a different WhatsApp send: $message",
                 $code,
                 $response->status
             );

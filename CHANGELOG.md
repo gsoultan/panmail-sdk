@@ -10,6 +10,21 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **WhatsApp** — `Client.SendWhatsApp` and `Client.WhatsAppMessage` in Go,
+  `$client->sendWhatsApp()` and `$client->whatsAppMessage()` in PHP, sending an
+  approved template through a gateway's Qontak WhatsApp provider to one number
+  or many (`DIRECT`, or `BULK` as one Qontak broadcast, which may be scheduled)
+  and reading a send back. Every send needs an idempotency key; a reused one is
+  `IdempotencyKeyConflictError` / `IdempotencyKeyConflictException`, and with
+  transport retries on, a send whose outcome is unknown is asked again.
+  `WhatsAppMode`, `WhatsAppOutcome` and `WhatsAppStatus` hold the gateway's
+  enum names, the last two checked against new fixtures. The five WhatsApp
+  webhook events are new trigger constants, and `ParseWebhook` /
+  `Webhook::parse` decode them into `WhatsAppEvent`, `WhatsAppInbound` (a
+  customer's message, with the end of its reply window) and
+  `WhatsAppTemplateStatus`; `PROVIDER_*` now covers WhatsApp providers too. It
+  needs a gateway with the WhatsApp service.
+
 - **Push notifications** — `Client.SendPush` and `Client.PushMessage` in Go,
   `$client->sendPush()` and `$client->pushMessage()` in PHP, sending through a
   gateway's Firebase Cloud Messaging provider and reading a push back. Every
