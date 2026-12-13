@@ -82,13 +82,13 @@ final class TriggerEvent
     public const PUSH_TOKEN_INVALID = 'WEBHOOK_TRIGGER_EVENT_PUSH_TOKEN_INVALID';
 
     /**
-     * Qontak took a WhatsApp send: one event per number of a direct send, one
+     * The provider took a WhatsApp send: one event per number of a direct send, one
      * for a whole bulk send. WHATSAPP_STATUS reports what WhatsApp did next.
      */
     public const WHATSAPP_ACCEPTED = 'WEBHOOK_TRIGGER_EVENT_WHATSAPP_ACCEPTED';
 
     /**
-     * Final: Qontak refused the send, the retries ran out, or a bulk send's
+     * Final: the provider refused the send, the retries ran out, or a bulk send's
      * contact list failed.
      */
     public const WHATSAPP_FAILED = 'WEBHOOK_TRIGGER_EVENT_WHATSAPP_FAILED';

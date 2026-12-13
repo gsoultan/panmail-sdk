@@ -355,9 +355,9 @@ wait, not fail, until `PROVIDER_RECOVERED`.
 
 ## WhatsApp
 
-WhatsApp goes through Qontak (Mekari's WhatsApp Business API), from a WhatsApp
-provider set up in the gateway's console (its Qontak credentials stay on the
-gateway). A business starts a conversation only with an approved template, so a
+WhatsApp goes through a WhatsApp provider set up in the gateway's console: Qontak
+(Mekari's WhatsApp Business API), Meta's Cloud API or Twilio. Its credentials
+stay on the gateway. A business starts a conversation only with an approved template, so a
 send names one and fills its `{{1}}`, `{{2}}`… per number. Sending needs a key
 with **`whatsapp:send`**, and reading one back **`whatsapp:read`**; neither is
 granted by default.
@@ -382,10 +382,10 @@ $result = $client->sendWhatsApp(new WhatsApp(
 ));
 ```
 
-A direct send (the default) is one Qontak call per number from the gateway's
+A direct send (the default) is one provider call per number from the gateway's
 queue. `WhatsAppModeBulk` / `WhatsAppMode::BULK` uploads the numbers as one
-contact list and sends a single broadcast, and only a bulk send can be
-scheduled with `SendAt` / `sendAt`. A send comes back queued: whether Qontak
+contact list and sends a single Qontak broadcast (Qontak providers only), and only a bulk send can be
+scheduled with `SendAt` / `sendAt`. A send comes back queued: whether the provider
 took it arrives as `WHATSAPP_ACCEPTED` or `WHATSAPP_FAILED`, and what WhatsApp
 did next (sent, delivered, read) as `WHATSAPP_STATUS`, or from
 `WhatsAppMessage` / `whatsAppMessage`. A repeat with the same key returns the

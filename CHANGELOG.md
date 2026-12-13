@@ -12,8 +12,9 @@ Both language packages take their version from the tag, so they are always relea
 
 - **WhatsApp** — `Client.SendWhatsApp` and `Client.WhatsAppMessage` in Go,
   `$client->sendWhatsApp()` and `$client->whatsAppMessage()` in PHP, sending an
-  approved template through a gateway's Qontak WhatsApp provider to one number
-  or many (`DIRECT`, or `BULK` as one Qontak broadcast, which may be scheduled)
+  approved template through a gateway's WhatsApp provider (Qontak, Meta's Cloud API or
+  Twilio) to one number or many (`DIRECT`, or `BULK` as one Qontak broadcast
+  for Qontak providers, which may be scheduled)
   and reading a send back. Every send needs an idempotency key; a reused one is
   `IdempotencyKeyConflictError` / `IdempotencyKeyConflictException`, and with
   transport retries on, a send whose outcome is unknown is asked again.
