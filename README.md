@@ -418,9 +418,64 @@ $message = $client->replyWhatsApp(new WhatsAppReply($inbound->conversationId, 'I
 ```
 
 A reply is text, or an image, document, audio or video from a public https URL
-(`Type` / `type` with `MediaURL` / `mediaUrl`). After the window has closed the
-gateway refuses it with `failed_precondition`; send a template instead. A reply
-has no idempotency key, so it is never retried. It needs `whatsapp:send`.
+(`Type` / `type` with `MediaURL` / `mediaUrl`). A reply has no idempotency key,
+so it is never retried. It needs `whatsapp:send`.
+
+**After 24 hours.** Once the customer last wrote more than 24 hours ago, nothing
+is sent: the reply fails with `ErrWhatsAppWindowClosed` (Go, check it with
+`errors.Is`) or `WhatsAppWindowClosedException` (PHP), both with the code
+`failed_precondition`. Fall back to an approved template with `SendWhatsApp` /
+`sendWhatsApp`:
+
+```go
+msg, err := client.ReplyWhatsApp(ctx, reply)
+if errors.Is(err, panmail.ErrWhatsAppWindowClosed) {
+    _, err = client.SendWhatsApp(ctx, templateSend) // an approved template
+}
+```
+
+```php
+try {
+    $message = $client->replyWhatsApp($reply);
+} catch (WhatsAppWindowClosedException) {
+    $client->sendWhatsApp($templateSend); // an approved template
+}
+```
+
+To know beforehand, read the number's history: each conversation carries
+`WindowOpen` / `windowOpen` and `WindowClosesAt` / `windowClosesAt`.
+
+**History and search.** `WhatsAppHistory` / `whatsAppHistory` returns everything
+said to and by one number, newest first: template sends with their template
+name, status and failure reason, the customer's messages and your replies, also
+after the window closed. `SearchWhatsApp` / `searchWhatsAppMessages` finds chat
+messages by their words, or by part of a customer's name or number. Both need
+`whatsapp:read`.
+
+```go
+h, err := client.WhatsAppHistory(ctx, panmail.WhatsAppHistoryQuery{ProviderID: providerID, Number: "6281234567890"})
+open, until := h.WindowOpen(providerID)
+hits, err := client.SearchWhatsApp(ctx, "", "invoice", 20)
+```
+
+```php
+$history = $client->whatsAppHistory('6281234567890', $providerId);
+$open = $history->openWindow($providerId); // null once only a template reaches them
+$hits = $client->searchWhatsAppMessages('invoice', '', 20);
+```
+
+**A number without WhatsApp.** The send is accepted, then WhatsApp reports it
+failed: the delivery's `Status` is `FAILED` and its `ErrorMessage` reads "Not on
+WhatsApp: this number cannot receive WhatsApp messages", in `WhatsAppMessage`,
+the history and the `WHATSAPP_STATUS` webhook. It is not retried.
+
+**Attachments through Qontak.** Qontak sends files from its own storage. The
+gateway uploads any https link in a Qontak send or reply there first; to send a
+file you hold rather than host, upload it with `UploadWhatsAppMedia` /
+`uploadWhatsAppMedia` (at most 40 MiB, `whatsapp:send`) and send the URL it
+returns. Meta and Twilio fetch a link themselves, and refuse an upload with
+`failed_precondition`.
+
 Providers, numbers and template submission stay in the console.
 
 ## Is the gateway ready?

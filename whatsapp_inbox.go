@@ -19,7 +19,7 @@ const (
 )
 
 var (
-	replyWhatsAppCall         = call{procedure: replyWhatsAppProcedure, what: "the WhatsApp reply", classify: classify}
+	replyWhatsAppCall         = call{procedure: replyWhatsAppProcedure, what: "the WhatsApp reply", classify: classifyReply}
 	listWhatsAppTemplatesCall = call{procedure: listWhatsAppTemplatesProcedure, what: "listing WhatsApp templates", classify: classify}
 )
 
@@ -169,9 +169,11 @@ func (r WhatsAppReply) request() (map[string]string, error) {
 // provider the conversation came in on. The key needs the whatsapp:send
 // scope.
 //
-// The gateway refuses a reply after the 24-hour window with the code
-// failed_precondition, as an *APIError; an unknown conversation is
-// not_found. A reply carries no idempotency key, so it is never asked
+// After the 24-hour window the gateway refuses a reply, and the error
+// satisfies errors.Is(err, ErrWhatsAppWindowClosed): send an approved
+// template with SendWhatsApp instead. WhatsAppHistory reports each
+// conversation's WindowOpen and WindowClosesAt beforehand. An unknown
+// conversation is an *APIError with the code not_found. A reply carries no idempotency key, so it is never asked
 // again, even with WithTransportRetries: a repeat could reach the customer
 // twice.
 func (c *Client) ReplyWhatsApp(ctx context.Context, reply WhatsAppReply) (WhatsAppChatMessage, error) {
@@ -192,7 +194,10 @@ func (c *Client) ReplyWhatsApp(ctx context.Context, reply WhatsAppReply) (WhatsA
 	if decoded.Message == nil {
 		return WhatsAppChatMessage{}, errors.New("panmail: the gateway answered without the WhatsApp reply")
 	}
-	m := decoded.Message
+	return decoded.Message.message(), nil
+}
+
+func (m *whatsAppChatMessageWire) message() WhatsAppChatMessage {
 	direction := WhatsAppDirection(m.Direction)
 	if direction == "" {
 		direction = WhatsAppDirectionUnspecified
@@ -212,7 +217,7 @@ func (c *Client) ReplyWhatsApp(ctx context.Context, reply WhatsAppReply) (WhatsA
 		Status:         status,
 		ErrorMessage:   m.ErrorMessage,
 		CreatedAt:      m.CreatedAt,
-	}, nil
+	}
 }
 
 // WhatsAppTemplates lists a provider's templates as the gateway last copied

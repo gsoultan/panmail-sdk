@@ -10,6 +10,7 @@ use Panmail\Client;
 use Panmail\Exception\ApiException;
 use Panmail\Exception\InvalidMessageException;
 use Panmail\Exception\TransportException;
+use Panmail\Exception\WhatsAppWindowClosedException;
 use Panmail\Push;
 use Panmail\PushDevice;
 use Panmail\PushOutcome;
@@ -172,6 +173,7 @@ final class InboxTest extends TestCase
             self::client($transport)->replyWhatsApp(new WhatsAppReply('c1', 'hi'));
             self::fail('replyWhatsApp returned');
         } catch (ApiException $e) {
+            self::assertInstanceOf(WhatsAppWindowClosedException::class, $e);
             self::assertSame('failed_precondition', $e->connectCode);
         }
     }

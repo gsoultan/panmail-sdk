@@ -13,6 +13,7 @@ use Panmail\Exception\NotReadyException;
 use Panmail\Exception\RateLimitedException;
 use Panmail\Exception\SuppressedRecipientException;
 use Panmail\Exception\TransportException;
+use Panmail\Exception\WhatsAppWindowClosedException;
 use Panmail\Transport\CurlTransport;
 use Panmail\Transport\Response;
 use Panmail\Transport\Transport;
@@ -132,6 +133,12 @@ final class Client
     private const GET_WHATSAPP_MESSAGE_PROCEDURE = '/panmail.v1.WhatsAppService/GetWhatsAppMessage';
     private const REPLY_WHATSAPP_PROCEDURE = '/panmail.v1.WhatsAppService/ReplyWhatsApp';
     private const LIST_WHATSAPP_TEMPLATES_PROCEDURE = '/panmail.v1.WhatsAppService/ListWhatsAppTemplates';
+    private const GET_WHATSAPP_HISTORY_PROCEDURE = '/panmail.v1.WhatsAppService/GetWhatsAppHistory';
+    private const SEARCH_WHATSAPP_MESSAGES_PROCEDURE = '/panmail.v1.WhatsAppService/SearchWhatsAppMessages';
+    private const UPLOAD_WHATSAPP_MEDIA_PROCEDURE = '/panmail.v1.WhatsAppService/UploadWhatsAppMedia';
+
+    /** The most bytes uploadWhatsAppMedia() takes: the gateway's bound on the call. */
+    private const MAX_WHATSAPP_UPLOAD_BYTES = 40 << 20;
 
     private const READY_PATH = '/readyz';
 
@@ -543,34 +550,22 @@ final class Client
      *
      * @throws InvalidMessageException what the gateway would refuse
      * @throws AuthException           the key was missing, rejected, or lacks whatsapp:send
-     * @throws ApiException            any other refusal; the 24-hour window having closed is
-     *                                 failed_precondition, an unknown conversation not_found
+     * @throws WhatsAppWindowClosedException the customer last wrote more than 24 hours ago:
+     *                                       send an approved template with sendWhatsApp() instead
+     * @throws ApiException            any other refusal; an unknown conversation is not_found
      * @throws TransportException      the request did not complete, or the answer held no message
      */
     public function replyWhatsApp(WhatsAppReply $reply): WhatsAppChatMessage
     {
         $body = self::encodeRequest($reply->toArray(), 'the WhatsApp reply');
-        $decoded = $this->post(self::REPLY_WHATSAPP_PROCEDURE, $body, $this->classify(...), 'a WhatsApp reply');
+        $decoded = $this->post(self::REPLY_WHATSAPP_PROCEDURE, $body, $this->classifyReply(...), 'a WhatsApp reply');
 
         $m = $decoded['message'] ?? null;
         if (!is_array($m)) {
             throw new TransportException('panmail: the gateway answered without the WhatsApp reply');
         }
-        $direction = self::text($m['direction'] ?? '');
-        $status = self::text($m['status'] ?? '');
 
-        return new WhatsAppChatMessage(
-            id: self::text($m['id'] ?? ''),
-            conversationId: self::text($m['conversationId'] ?? ''),
-            direction: $direction === '' ? WhatsAppDirection::UNSPECIFIED : $direction,
-            senderName: self::text($m['senderName'] ?? ''),
-            type: self::text($m['type'] ?? ''),
-            text: self::text($m['text'] ?? ''),
-            mediaUrl: self::text($m['mediaUrl'] ?? ''),
-            status: $status === '' ? WhatsAppStatus::UNSPECIFIED : $status,
-            errorMessage: self::text($m['errorMessage'] ?? ''),
-            createdAt: self::timestamp($m['createdAt'] ?? null),
-        );
+        return self::chatMessageOf($m);
     }
 
     /**
@@ -617,6 +612,241 @@ final class Client
         }
 
         return $out;
+    }
+
+    /**
+     * Reads everything said to and by one customer number — template sends
+     * with their statuses and failure reasons, the customer's messages and
+     * your replies — including after the 24-hour window closed. Each
+     * conversation says whether its window is open, and until when. The key
+     * needs the whatsapp:read scope. Nothing is retried; reading changes
+     * nothing.
+     *
+     * @param string $providerId one of your numbers; '' is all of them
+     * @param string $query      keeps only the messages whose text or template name holds these words
+     *
+     * @throws InvalidMessageException no number
+     * @throws AuthException           the key was missing, rejected, or lacks whatsapp:read
+     * @throws ApiException            any other refusal
+     * @throws TransportException      the request did not complete
+     */
+    public function whatsAppHistory(string $number, string $providerId = '', string $query = ''): WhatsAppHistory
+    {
+        $number = trim($number);
+        if ($number === '') {
+            throw new InvalidMessageException("panmail: a WhatsApp history needs the customer's number");
+        }
+        $request = ['number' => $number];
+        if ($providerId !== '') {
+            $request['providerId'] = $providerId;
+        }
+        if (trim($query) !== '') {
+            $request['query'] = trim($query);
+        }
+        $body = self::encodeRequest($request, 'the WhatsApp history request');
+        $decoded = $this->post(self::GET_WHATSAPP_HISTORY_PROCEDURE, $body, $this->classify(...), 'a WhatsApp history');
+
+        $conversations = [];
+        $listed = $decoded['conversations'] ?? [];
+        foreach (is_array($listed) ? $listed : [] as $c) {
+            if (is_array($c)) {
+                $conversations[] = self::conversationOf($c);
+            }
+        }
+        $items = [];
+        $listed = $decoded['items'] ?? [];
+        foreach (is_array($listed) ? $listed : [] as $i) {
+            if (!is_array($i)) {
+                continue;
+            }
+            $direction = self::text($i['direction'] ?? '');
+            $outcome = self::text($i['outcome'] ?? '');
+            $status = self::text($i['status'] ?? '');
+            $items[] = new WhatsAppHistoryItem(
+                id: self::text($i['id'] ?? ''),
+                providerId: self::text($i['providerId'] ?? ''),
+                conversationId: self::text($i['conversationId'] ?? ''),
+                messageId: self::text($i['messageId'] ?? ''),
+                direction: $direction === '' ? WhatsAppDirection::UNSPECIFIED : $direction,
+                type: self::text($i['type'] ?? ''),
+                text: self::text($i['text'] ?? ''),
+                mediaUrl: self::text($i['mediaUrl'] ?? ''),
+                templateName: self::text($i['templateName'] ?? ''),
+                outcome: $outcome === '' ? WhatsAppOutcome::UNSPECIFIED : $outcome,
+                status: $status === '' ? WhatsAppStatus::UNSPECIFIED : $status,
+                errorMessage: self::text($i['errorMessage'] ?? ''),
+                createdAt: self::timestamp($i['createdAt'] ?? null),
+            );
+        }
+
+        return new WhatsAppHistory(
+            number: self::text($decoded['number'] ?? ''),
+            customerName: self::text($decoded['customerName'] ?? ''),
+            conversations: $conversations,
+            items: $items,
+        );
+    }
+
+    /**
+     * Finds chat messages by their words, or by part of a customer's name or
+     * number, newest first. The key needs the whatsapp:read scope.
+     *
+     * @param string $query      2 to 100 bytes
+     * @param string $providerId one of your numbers; '' searches all of them
+     * @param int    $limit      1 to 100; 0 means 50
+     *
+     * @return list<WhatsAppSearchHit>
+     *
+     * @throws InvalidMessageException a query or limit out of bounds
+     * @throws AuthException           the key was missing, rejected, or lacks whatsapp:read
+     * @throws ApiException            any other refusal
+     * @throws TransportException      the request did not complete
+     */
+    public function searchWhatsAppMessages(string $query, string $providerId = '', int $limit = 0): array
+    {
+        $query = trim($query);
+        $length = strlen($query);
+        if ($length < 2 || $length > 100) {
+            throw new InvalidMessageException("panmail: a WhatsApp search is 2 to 100 bytes, not $length");
+        }
+        if ($limit < 0 || $limit > 100) {
+            throw new InvalidMessageException("panmail: a WhatsApp search returns 1 to 100 hits, not $limit");
+        }
+        $request = ['query' => $query];
+        if ($providerId !== '') {
+            $request['providerId'] = $providerId;
+        }
+        if ($limit > 0) {
+            $request['pageSize'] = $limit;
+        }
+        $body = self::encodeRequest($request, 'the WhatsApp search');
+        $decoded = $this->post(self::SEARCH_WHATSAPP_MESSAGES_PROCEDURE, $body, $this->classify(...), 'a WhatsApp search');
+
+        $out = [];
+        $listed = $decoded['hits'] ?? [];
+        foreach (is_array($listed) ? $listed : [] as $h) {
+            if (!is_array($h) || !is_array($h['message'] ?? null)) {
+                continue;
+            }
+            $conversation = $h['conversation'] ?? [];
+            $out[] = new WhatsAppSearchHit(
+                message: self::chatMessageOf($h['message']),
+                conversation: self::conversationOf(is_array($conversation) ? $conversation : []),
+            );
+        }
+
+        return $out;
+    }
+
+    /**
+     * Puts a file on the provider's own storage and returns the URL to send
+     * as a media reply's mediaUrl or a template's media header. Only Qontak
+     * keeps files; for Meta and Twilio, which fetch a link themselves, the
+     * gateway refuses with failed_precondition. A send or reply through Qontak
+     * with any https link is uploaded the same way by the gateway, so this is
+     * for a file you hold rather than host. The file is at most 40 MiB. The
+     * key needs the whatsapp:send scope. It is never asked again.
+     *
+     * @throws InvalidMessageException no provider, file name or content, or a file over 40 MiB
+     * @throws AuthException           the key was missing, rejected, or lacks whatsapp:send
+     * @throws ApiException            any other refusal; a provider that keeps no files is failed_precondition
+     * @throws TransportException      the request did not complete, or the answer held no URL
+     */
+    public function uploadWhatsAppMedia(string $providerId, string $fileName, string $content): string
+    {
+        if ($providerId === '') {
+            throw new InvalidMessageException('panmail: a WhatsApp provider id is required');
+        }
+        $fileName = trim($fileName);
+        if ($fileName === '') {
+            throw new InvalidMessageException('panmail: a WhatsApp upload needs a file name');
+        }
+        $size = strlen($content);
+        if ($size === 0) {
+            throw new InvalidMessageException("panmail: a WhatsApp upload needs the file's content");
+        }
+        if ($size > self::MAX_WHATSAPP_UPLOAD_BYTES) {
+            throw new InvalidMessageException(
+                'panmail: a WhatsApp upload is at most ' . self::MAX_WHATSAPP_UPLOAD_BYTES . " bytes, not $size"
+            );
+        }
+        $body = self::encodeRequest(
+            ['providerId' => $providerId, 'fileName' => $fileName, 'content' => base64_encode($content)],
+            'the WhatsApp upload'
+        );
+        $decoded = $this->post(self::UPLOAD_WHATSAPP_MEDIA_PROCEDURE, $body, $this->classify(...), 'a WhatsApp upload');
+
+        $url = self::text($decoded['url'] ?? '');
+        if ($url === '') {
+            throw new TransportException("panmail: the gateway answered without the uploaded file's URL");
+        }
+
+        return $url;
+    }
+
+    /**
+     * A reply's refusal: a closed 24-hour window has its own class. The
+     * gateway gives it failed_precondition and a message naming the 24 hours;
+     * the code alone is not enough, since a disabled provider shares it.
+     */
+    private function classifyReply(Response $response): ApiException
+    {
+        [$code, $message] = self::refusalOf($response);
+        if ($code === 'failed_precondition' && (str_contains($message, '24 hour') || str_contains($message, '24-hour'))) {
+            return new WhatsAppWindowClosedException(
+                "panmail: the WhatsApp 24-hour window is closed; send an approved template instead: $message",
+                $code,
+                $response->status
+            );
+        }
+
+        return self::classifyCode($code, $message, $response->status);
+    }
+
+    /**
+     * A WhatsAppChatMessage from protobuf JSON.
+     *
+     * @param array<mixed> $m
+     */
+    private static function chatMessageOf(array $m): WhatsAppChatMessage
+    {
+        $direction = self::text($m['direction'] ?? '');
+        $status = self::text($m['status'] ?? '');
+
+        return new WhatsAppChatMessage(
+            id: self::text($m['id'] ?? ''),
+            conversationId: self::text($m['conversationId'] ?? ''),
+            direction: $direction === '' ? WhatsAppDirection::UNSPECIFIED : $direction,
+            senderName: self::text($m['senderName'] ?? ''),
+            type: self::text($m['type'] ?? ''),
+            text: self::text($m['text'] ?? ''),
+            mediaUrl: self::text($m['mediaUrl'] ?? ''),
+            status: $status === '' ? WhatsAppStatus::UNSPECIFIED : $status,
+            errorMessage: self::text($m['errorMessage'] ?? ''),
+            createdAt: self::timestamp($m['createdAt'] ?? null),
+        );
+    }
+
+    /**
+     * A WhatsAppConversation from protobuf JSON.
+     *
+     * @param array<mixed> $c
+     */
+    private static function conversationOf(array $c): WhatsAppConversation
+    {
+        return new WhatsAppConversation(
+            id: self::text($c['id'] ?? ''),
+            providerId: self::text($c['providerId'] ?? ''),
+            roomId: self::text($c['roomId'] ?? ''),
+            customerNumber: self::text($c['customerNumber'] ?? ''),
+            customerName: self::text($c['customerName'] ?? ''),
+            lastInboundAt: self::timestamp($c['lastInboundAt'] ?? null),
+            lastMessageAt: self::timestamp($c['lastMessageAt'] ?? null),
+            lastPreview: self::text($c['lastPreview'] ?? ''),
+            unread: (int) self::text($c['unread'] ?? 0),
+            windowOpen: ($c['windowOpen'] ?? false) === true,
+            windowClosesAt: self::timestamp($c['windowClosesAt'] ?? null),
+        );
     }
 
     /**

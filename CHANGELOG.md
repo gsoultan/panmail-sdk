@@ -10,6 +10,19 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **WhatsApp history, search, uploads and the 24-hour window** —
+  `Client.WhatsAppHistory` / `$client->whatsAppHistory()` reads everything said
+  to and by one number (template sends with their status and failure reason,
+  the customer's messages, replies), with each conversation's `WindowOpen` and
+  `WindowClosesAt`. `Client.SearchWhatsApp` /
+  `$client->searchWhatsAppMessages()` finds chat messages by their words or a
+  customer's name or number (both `whatsapp:read`).
+  `Client.UploadWhatsAppMedia` / `$client->uploadWhatsAppMedia()` puts a file
+  on Qontak's storage and returns its URL (`whatsapp:send`). A reply after the
+  24-hour window is now `ErrWhatsAppWindowClosed` (Go, `errors.Is`; the
+  `*APIError` is still underneath) or `WhatsAppWindowClosedException` (PHP,
+  an `ApiException`). Needs a gateway with the WhatsApp history change.
+
 - **Checking a push, answering a customer, finding a template** —
   `Client.ValidatePush` / `$client->validatePush()` asks FCM to check a push
   without delivering it and returns each target's outcome (`push:send`).

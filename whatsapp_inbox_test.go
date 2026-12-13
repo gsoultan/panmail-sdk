@@ -151,6 +151,9 @@ func TestReplyWhatsAppLeavesTheClosedWindowAsTheAPIError(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.Code != "failed_precondition" {
 		t.Fatalf("err = %v, want the failed_precondition APIError", err)
 	}
+	if !errors.Is(err, panmail.ErrWhatsAppWindowClosed) {
+		t.Errorf("err = %v, want ErrWhatsAppWindowClosed", err)
+	}
 }
 
 func TestReplyWhatsAppIsNeverRetried(t *testing.T) {
