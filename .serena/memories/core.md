@@ -27,4 +27,8 @@ is `docs/WIRE.md`, and a change to what goes on the wire is written there first.
 - `proto/` is a verbatim copy of the gateway's `api/panmail/v1`. Re-copy with
   `scripts/sync-proto.sh`, regenerate fixtures with `scripts/sync-status.py`;
   never hand-edit either.
+- A send refused locally (its `request()` or encoding) is `*InvalidMessageError`
+  in Go and `InvalidMessageException` in PHP: "not sent", which callers keep
+  apart from an unknown outcome. New send validation goes inside `request()` so
+  the entry point's wrap covers it.
 - No AI attribution in commits, pull requests or comments.

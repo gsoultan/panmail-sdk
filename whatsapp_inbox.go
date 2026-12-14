@@ -179,11 +179,11 @@ func (r WhatsAppReply) request() (map[string]string, error) {
 func (c *Client) ReplyWhatsApp(ctx context.Context, reply WhatsAppReply) (WhatsAppChatMessage, error) {
 	req, err := reply.request()
 	if err != nil {
-		return WhatsAppChatMessage{}, err
+		return WhatsAppChatMessage{}, invalidMessage(err)
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return WhatsAppChatMessage{}, fmt.Errorf("panmail: encoding the WhatsApp reply failed: %w", err)
+		return WhatsAppChatMessage{}, invalidMessage(fmt.Errorf("panmail: encoding the WhatsApp reply failed: %w", err))
 	}
 	var decoded struct {
 		Message *whatsAppChatMessageWire `json:"message"`

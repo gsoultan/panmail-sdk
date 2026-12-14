@@ -10,6 +10,16 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **`InvalidMessageError` (Go)** — a send this client refuses before sending
+  it (`Send`, `SendPush`, `ValidatePush`, `SendTelegram`, `SendWhatsApp`,
+  `ReplyWhatsApp`: a missing, out-of-range or contradictory field, or a send
+  that cannot be encoded) is now an `*InvalidMessageError`, the counterpart of
+  PHP's `InvalidMessageException`. It used to be a bare error, which a caller
+  could not tell from a send whose outcome is unknown, so one guarding against
+  duplicates had to keep its guard on a message that never left. The text is
+  unchanged, and `errors.Is` still finds the sentinels underneath, such as
+  `ErrNoTelegramIdempotencyKey`.
+
 - **Telegram** — `Client.SendTelegram`, `Client.TelegramMessage` and
   `Client.UploadTelegramMedia` in Go, `$client->sendTelegram()`,
   `$client->telegramMessage()` and `$client->uploadTelegramMedia()` in PHP,

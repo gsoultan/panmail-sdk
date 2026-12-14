@@ -108,12 +108,12 @@ func New(baseURL, apiKey string, opts ...Option) (*Client, error) {
 func (c *Client) Send(ctx context.Context, msg Message) (Result, error) {
 	req, err := msg.request()
 	if err != nil {
-		return Result{}, err
+		return Result{}, invalidMessage(err)
 	}
 
 	body, err := json.Marshal(req)
 	if err != nil {
-		return Result{}, fmt.Errorf("panmail: encoding the message failed: %w", err)
+		return Result{}, invalidMessage(fmt.Errorf("panmail: encoding the message failed: %w", err))
 	}
 
 	keyed := msg.IdempotencyKey != ""
