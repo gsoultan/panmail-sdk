@@ -227,11 +227,11 @@ type PushMessage struct {
 func (c *Client) SendPush(ctx context.Context, push Push) (PushResult, error) {
 	req, err := push.request()
 	if err != nil {
-		return PushResult{}, err
+		return PushResult{}, invalidMessage(err)
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return PushResult{}, fmt.Errorf("panmail: encoding the push failed: %w", err)
+		return PushResult{}, invalidMessage(fmt.Errorf("panmail: encoding the push failed: %w", err))
 	}
 
 	retries := 0
@@ -272,11 +272,11 @@ func (c *Client) SendPush(ctx context.Context, push Push) (PushResult, error) {
 func (c *Client) ValidatePush(ctx context.Context, push Push) ([]PushDelivery, error) {
 	req, err := push.request()
 	if err != nil {
-		return nil, err
+		return nil, invalidMessage(err)
 	}
 	body, err := json.Marshal(map[string]any{"push": req})
 	if err != nil {
-		return nil, fmt.Errorf("panmail: encoding the push failed: %w", err)
+		return nil, invalidMessage(fmt.Errorf("panmail: encoding the push failed: %w", err))
 	}
 	retries := 0
 	for {

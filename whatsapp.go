@@ -247,11 +247,11 @@ type WhatsAppResult struct {
 func (c *Client) SendWhatsApp(ctx context.Context, send WhatsApp) (WhatsAppResult, error) {
 	req, err := send.request()
 	if err != nil {
-		return WhatsAppResult{}, err
+		return WhatsAppResult{}, invalidMessage(err)
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return WhatsAppResult{}, fmt.Errorf("panmail: encoding the WhatsApp send failed: %w", err)
+		return WhatsAppResult{}, invalidMessage(fmt.Errorf("panmail: encoding the WhatsApp send failed: %w", err))
 	}
 
 	retries := 0

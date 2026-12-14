@@ -255,3 +255,30 @@ func classifyReply(apiErr *APIError, header http.Header) error {
 	}
 	return classify(apiErr, header)
 }
+
+// InvalidMessageError is a send this client refused before sending it: a
+// field missing, out of range or contradicting another, or a message that
+// cannot be encoded. Nothing reached the gateway, so nothing was sent, and the
+// same send will be refused again until it is changed. PHP throws
+// InvalidMessageException for the same cases.
+//
+// It is what separates "not sent" from "not known": a caller that keeps a
+// duplicate guard while a send's outcome is unknown can release it on this
+// error. The text is the underlying error's, and the sentinels a caller
+// already matches, such as ErrNoTelegramIdempotencyKey, are still found by
+// errors.Is.
+type InvalidMessageError struct {
+	err error
+}
+
+func (e *InvalidMessageError) Error() string { return e.err.Error() }
+
+func (e *InvalidMessageError) Unwrap() error { return e.err }
+
+// invalidMessage marks a send's local refusal; nil stays nil.
+func invalidMessage(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &InvalidMessageError{err: err}
+}

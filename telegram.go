@@ -266,11 +266,11 @@ type TelegramMedia struct {
 func (c *Client) SendTelegram(ctx context.Context, send Telegram) (TelegramResult, error) {
 	req, err := send.request()
 	if err != nil {
-		return TelegramResult{}, err
+		return TelegramResult{}, invalidMessage(err)
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return TelegramResult{}, fmt.Errorf("panmail: encoding the Telegram send failed: %w", err)
+		return TelegramResult{}, invalidMessage(fmt.Errorf("panmail: encoding the Telegram send failed: %w", err))
 	}
 
 	retries := 0

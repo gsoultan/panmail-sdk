@@ -108,6 +108,7 @@ them is whether the gateway attached a delay.
 | Recipient suppressed | `*SuppressedRecipientError` | `SuppressedRecipientException` |
 | Idempotency key reused for another message | `*IdempotencyKeyConflictError` | `IdempotencyKeyConflictException` |
 | Key rejected | `*AuthError` | `AuthException` |
+| Refused before sending (nothing left this client) | `*InvalidMessageError` | `InvalidMessageException` |
 | Anything else | `*APIError` | `ApiException` |
 
 A **rate limit** carries a delay and is safe to repeat after it.
