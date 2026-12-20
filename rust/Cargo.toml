@@ -1,0 +1,63 @@
+[package]
+name = "panmail"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Rust client for sending mail through a panmail gateway, on the kinetio runtime"
+license = "MIT"
+repository = "https://github.com/gsoultan/panmail-sdk"
+homepage = "https://github.com/gsoultan/panmail-sdk"
+readme = "README.md"
+keywords = ["panmail", "email", "transactional-email", "webhook", "kinetio"]
+categories = ["email", "api-bindings"]
+# The wire fixtures the tests read live beside the other clients'.
+include = ["src/**", "tests/**", "README.md", "Cargo.toml", "../testdata/*.json"]
+
+# The client speaks HTTP/1.1 through kinetio-http's allocation-free client
+# connection, on the kinetio runtime: no Tokio anywhere. JSON, base64,
+# SHA-256 and HMAC are written here. Without the default feature the crate
+# is the wire codec and webhook verification alone, with no dependency.
+[dependencies]
+kinetio-http-io = { git = "https://github.com/gsoultan/kinetio-http", branch = "claude/project-thread-s89qk5", optional = true }
+kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http", branch = "claude/project-thread-s89qk5", optional = true }
+
+[features]
+default = ["client"]
+# `Client`: sends, provider listing, suppressions and readiness.
+client = ["dep:kinetio-http-io", "dep:kinetio-http-tls"]
+
+[dev-dependencies]
+# The runtime the tests run the client on; the version kinetio-http uses.
+kinetio = "0.2"
+
+[lints.rust]
+# Forbidden in the library by lib.rs; the allocation test needs a counting
+# global allocator, which is unsafe to implement.
+unsafe_code = "deny"
+missing_docs = "deny"
+
+# Library code may not panic.
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+[[test]]
+name = "client"
+required-features = ["client"]
+
+[[test]]
+name = "alloc"
+required-features = ["client"]
+
+[[test]]
+name = "fuzz"
+required-features = ["client"]

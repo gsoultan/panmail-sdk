@@ -19,3 +19,7 @@ php/coverage.xml
 graphify-out/cache/
 graphify-out/manifest.json
 graphify-out/.graphify_root
+
+# Rust: build output, and the lock file, which a library does not pin.
+rust/target/
+rust/Cargo.lock

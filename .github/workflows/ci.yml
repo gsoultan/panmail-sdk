@@ -101,6 +101,27 @@ jobs:
       - run: composer coverage
       - run: python3 ../scripts/coverage-floor.py coverage.xml 95
 
+  rust:
+    # kinetio is io_uring-native; the runner's kernel is what kinetio-http's
+    # own CI uses.
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --check
+      # With the client, and without it: the message checks and webhook
+      # verification alone must build with no dependency.
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --no-default-features --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo test --no-default-features
+      # The allocation count and the fuzzing again as shipped: optimised
+      # code is where an allocation could appear or an overflow hide.
+      - run: cargo test --release --test alloc --test fuzz
+
   proto:
     runs-on: ubuntu-latest
     steps:

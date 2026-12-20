@@ -1,9 +1,9 @@
 # panmail-sdk
 
 Clients for sending mail through a [panmail](https://github.com/gsoultan/panmail)
-gateway, in Go and PHP.
+gateway, in Go, PHP and Rust.
 
-Both are the same small library in two languages: **one call to send** and one
+They are the same small library in three languages: **one call to send** and one
 to list what you can send through, typed refusals you can act on, and a
 deliberate refusal to retry anything whose outcome is unknown unless an
 idempotency key makes that safe. None of them depends on the gateway's source — they speak
@@ -14,6 +14,7 @@ rather POST JSON yourself or send over SMTP.
 | --- | --- | --- | --- |
 | **Go** | `github.com/gsoultan/panmail-sdk` | `go get github.com/gsoultan/panmail-sdk` | none — stdlib only |
 | **PHP** | `gsoultan/panmail-sdk` | `composer require gsoultan/panmail-sdk` | ext-curl, ext-json |
+| **Rust** | `panmail` (in [`rust/`](rust/README.md)) | `panmail = { git = "https://github.com/gsoultan/panmail-sdk" }` | kinetio-http (no Tokio) |
 
 **There is no Node package.** One was written, and withdrawn before it was ever
 published: a client that is one `fetch` call deep is not worth a registry
@@ -81,6 +82,35 @@ try {
     // Safe to repeat after $e->retryAfter seconds.
 }
 ```
+
+## Rust
+
+```rust
+use panmail::{Client, Error, Message};
+
+let client = Client::builder("https://mail.example.com", &api_key).build()?;
+
+match client
+    .send(&Message {
+        provider_id: "0f8b...",
+        from: "noreply@example.com",
+        to: &["someone@example.org"],
+        subject: "Your receipt",
+        html: "<p>Thanks for your order.</p>",
+        ..Message::default()
+    })
+    .await
+{
+    Ok(sent) => println!("queued {}", sent.message_id()),
+    Err(Error::RateLimited { retry_after, .. }) => { /* safe to repeat after retry_after */ }
+    Err(other) => return Err(other),
+}
+```
+
+The Rust client runs on the [kinetio](https://github.com/gsoultan/kinetio)
+runtime and allocates nothing per send once warm. It covers sending, listing
+providers, suppressions, readiness and webhook verification so far; see
+[`rust/README.md`](rust/README.md).
 
 ## What "sent" means
 
@@ -677,6 +707,7 @@ not set `X-API-Key`, case insensitively.
 ```bash
 go test -race ./...                  # Go
 cd php  && composer test             # PHP
+cd rust && cargo test                # Rust
 ```
 
 [`docs/PRD.md`](docs/PRD.md) is what the clients are required to do and why;
