@@ -18,8 +18,8 @@ include = ["src/**", "tests/**", "README.md", "Cargo.toml", "../testdata/*.json"
 # SHA-256 and HMAC are written here. Without the default feature the crate
 # is the wire codec and webhook verification alone, with no dependency.
 [dependencies]
-kinetio-http-io = { git = "https://github.com/gsoultan/kinetio-http", branch = "claude/project-thread-s89qk5", optional = true }
-kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http", branch = "claude/project-thread-s89qk5", optional = true }
+kinetio-http-io = { git = "https://github.com/gsoultan/kinetio-http", branch = "main", optional = true }
+kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http", branch = "main", optional = true }
 
 [features]
 default = ["client"]
