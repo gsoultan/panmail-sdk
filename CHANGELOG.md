@@ -10,6 +10,20 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **Rust client** — a third client, in `rust/` (crate `panmail`), on the
+  kinetio runtime through kinetio-http's HTTP/1.1 client connection: no Tokio.
+  `Client::send`, `list_providers`, `check_suppression`, `remove_suppression`
+  and `ready`, with the same rules as Go (typed refusals, rate limits waited
+  out only when asked, unknown outcomes repeated only with a key and when
+  asked, redirects refused, https required off loopback, 1 MiB bound), and
+  `WebhookVerifier` for receiving. A warm send allocates nothing, and
+  verifying a webhook allocates nothing; `rust/tests/alloc.rs` counts. JSON,
+  base64, SHA-256 and HMAC are written in the crate, which has no dependency
+  of its own beyond kinetio-http, and none at all without its default
+  `client` feature. It speaks the same wire contract, so it works against
+  panmail v2 and v3 alike. Events, push, WhatsApp, Telegram and typed webhook
+  payloads are not in it yet.
+
 - **`InvalidMessageError` (Go)** — a send this client refuses before sending
   it (`Send`, `SendPush`, `ValidatePush`, `SendTelegram`, `SendWhatsApp`,
   `ReplyWhatsApp`: a missing, out-of-range or contradictory field, or a send

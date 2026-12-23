@@ -26,6 +26,7 @@
         "comment": "The other three languages are not part of the PHP package.",
         "exclude": [
             "/node",
+            "/rust",
             "/proto",
             "/scripts",
             "/docs",
