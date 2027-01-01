@@ -60,6 +60,10 @@ foreach ($client->messageEvents($result->messageId) as $event) {
 }
 ```
 
+`eventResponses($event->id)` returns what the mail provider itself answered
+about that recipient's copy; WhatsApp, Telegram and push deliveries carry the
+same in `$delivery->responses`.
+
 **A suppression can be looked up and lifted** — `checkSuppression()` with
 `suppressions:read`, `removeSuppression()` with `suppressions:write`:
 

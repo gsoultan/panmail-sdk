@@ -31,6 +31,14 @@ final class TelegramDelivery
         public readonly ?\DateTimeImmutable $sentAt,
         public readonly ?\DateTimeImmutable $createdAt,
         public readonly ?\DateTimeImmutable $updatedAt,
+
+        /**
+         * What the provider answered about this delivery: at most one of each
+         * kind, the newest. Only telegramMessage() fills it.
+         *
+         * @var list<ProviderResponse>
+         */
+        public readonly array $responses = [],
     ) {
     }
 }

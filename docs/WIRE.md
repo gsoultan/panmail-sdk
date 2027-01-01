@@ -764,6 +764,51 @@ history from one call:
   vocabulary, with no shape the gateway promises.
 - No retries. Reading changes nothing, so calling again is always safe.
 
+### What the provider answered
+
+`GetEvent` (`{"id": "<event id>", "omitMessage": true}`, scope
+**`events:read`**) answers with the event, and with `responses`: the last thing
+the mail provider said about that recipient's copy of the message.
+
+```json
+{
+  "event": {"id": "…", "messageId": "…"},
+  "responses": [
+    {
+      "kind": "PROVIDER_RESPONSE_KIND_SEND",
+      "source": "Postmark",
+      "httpStatus": 200,
+      "body": "{\"MessageID\":\"883953f4\",\"ErrorCode\":0,\"Message\":\"OK\"}",
+      "at": "2026-12-31T08:35:41Z"
+    }
+  ]
+}
+```
+
+The same `responses` is on each delivery of `GetPushMessage`,
+`GetWhatsAppMessage` and `GetTelegramMessage`, and on the message itself for a
+bulk WhatsApp send. Sends and webhooks never carry it.
+
+| field | |
+| --- | --- |
+| `kind` | `PROVIDER_RESPONSE_KIND_SEND` is the answer to the send; `PROVIDER_RESPONSE_KIND_DELIVERY` is what the provider later said became of it, for email and WhatsApp. At most one of each, the newest. |
+| `source` | Who answered: `Qontak`, `Meta`, `Twilio`, `Telegram`, `FCM`, `SMTP`, `SendGrid`, `Postmark`, `Mailgun`, `SES`. |
+| `via` | How a delivery result came: `webhook` or `broadcast log`. Absent for a send. |
+| `httpStatus` | The HTTP status, or the SMTP reply code. Absent for a webhook. |
+| `body` | A **string**: the provider's JSON as it came, or plain text from one that answers in text. Tokens and secrets read `[hidden]`, and a body over 16 KiB is cut, so it need not parse. |
+| `at` | When it came. |
+
+The body's shape is the provider's and not part of this contract. Decide from
+`outcome`, `status` and the event's `type`; show or log `body`.
+
+Without `omitMessage`, `GetEvent` also returns the stored email with its
+attachments, which can be far larger than the 1 MiB the SDKs read. A gateway
+older than the field ignores it and has no `responses`.
+
+`EventResponses` / `eventResponses` takes an event id from `MessageEvents` and
+returns the list; an empty id is refused before anything is sent. The reads of
+a push, a WhatsApp send and a Telegram send decode `responses` on each delivery.
+
 ---
 
 ## Suppressions

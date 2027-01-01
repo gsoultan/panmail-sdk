@@ -10,6 +10,17 @@ Both language packages take their version from the tag, so they are always relea
 
 ### Added
 
+- **What the provider answered** — each delivery that `WhatsAppMessage`,
+  `TelegramMessage` and `PushMessage` read back now has `Responses`
+  (`$delivery->responses` in PHP): the provider's own JSON for the send and,
+  for WhatsApp, for the delivery result, with who answered, the HTTP status and
+  the time. A bulk WhatsApp send has its own on the message. For email, the new
+  `Client.EventResponses` / `$client->eventResponses()` takes an event's id
+  from `MessageEvents` and returns the same (`events:read`). Tokens and secrets
+  are already hidden by the gateway. It is for showing and logging: the shape
+  is the provider's and can change. It needs a gateway with provider responses;
+  an older one gives an empty list.
+
 - **Rust client** — a third client, in `rust/` (crate `panmail`), on the
   kinetio runtime through kinetio-http's HTTP/1.1 client connection: no Tokio.
   `Client::send`, `list_providers`, `check_suppression`, `remove_suppression`

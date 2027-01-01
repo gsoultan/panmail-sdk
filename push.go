@@ -187,6 +187,10 @@ type PushDelivery struct {
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
+
+	// Responses is what the provider answered about this delivery: at most one
+	// of each kind, the newest. Only PushMessage fills it.
+	Responses []ProviderResponse
 }
 
 // PushResult is what SendPush queued.
@@ -447,22 +451,23 @@ func (p Push) request() (*sendPushRequest, error) {
 // pushDeliveryWire is the part of PushDelivery this package reads. Its
 // targetKind is not decoded: TargetDisplay says which target it is.
 type pushDeliveryWire struct {
-	ID                  string    `json:"id"`
-	MessageID           string    `json:"messageId"`
-	ProviderID          string    `json:"providerId"`
-	TargetDisplay       string    `json:"targetDisplay"`
-	Platform            enumName  `json:"platform"`
-	RecipientID         string    `json:"recipientId"`
-	Outcome             enumName  `json:"outcome"`
-	Attempts            int       `json:"attempts"`
-	NextAttemptAt       time.Time `json:"nextAttemptAt"`
-	ErrorCode           string    `json:"errorCode"`
-	ErrorMessage        string    `json:"errorMessage"`
-	HTTPStatus          int       `json:"httpStatus"`
-	FCMMessageID        string    `json:"fcmMessageId"`
-	SkippedKnownInvalid bool      `json:"skippedKnownInvalid"`
-	CreatedAt           time.Time `json:"createdAt"`
-	UpdatedAt           time.Time `json:"updatedAt"`
+	ID                  string                 `json:"id"`
+	MessageID           string                 `json:"messageId"`
+	ProviderID          string                 `json:"providerId"`
+	TargetDisplay       string                 `json:"targetDisplay"`
+	Platform            enumName               `json:"platform"`
+	RecipientID         string                 `json:"recipientId"`
+	Outcome             enumName               `json:"outcome"`
+	Attempts            int                    `json:"attempts"`
+	NextAttemptAt       time.Time              `json:"nextAttemptAt"`
+	ErrorCode           string                 `json:"errorCode"`
+	ErrorMessage        string                 `json:"errorMessage"`
+	HTTPStatus          int                    `json:"httpStatus"`
+	FCMMessageID        string                 `json:"fcmMessageId"`
+	SkippedKnownInvalid bool                   `json:"skippedKnownInvalid"`
+	CreatedAt           time.Time              `json:"createdAt"`
+	UpdatedAt           time.Time              `json:"updatedAt"`
+	Responses           []providerResponseWire `json:"responses"`
 }
 
 func deliveriesFromWire(wire []pushDeliveryWire) []PushDelivery {
@@ -493,6 +498,7 @@ func deliveriesFromWire(wire []pushDeliveryWire) []PushDelivery {
 			SkippedKnownInvalid: d.SkippedKnownInvalid,
 			CreatedAt:           d.CreatedAt,
 			UpdatedAt:           d.UpdatedAt,
+			Responses:           responsesFromWire(d.Responses),
 		})
 	}
 	return out

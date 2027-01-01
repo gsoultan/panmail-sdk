@@ -307,6 +307,26 @@ id, its type (a `Status` constant), the recipient, the time, the provider and
 the gateway's reason where there is one — not the subject, and not the
 provider's free-form metadata.
 
+When the reason is not enough, `EventResponses` / `eventResponses()` returns
+what the mail provider itself answered about that recipient's copy, as it came:
+
+```go
+responses, err := client.EventResponses(ctx, events[0].ID)
+for _, r := range responses {
+    log.Println(r.Source, r.Kind, r.HTTPStatus, r.Body)
+}
+```
+
+```php
+foreach ($client->eventResponses($event->id) as $r) {
+    echo "{$r->source} {$r->kind} {$r->httpStatus} {$r->body}", PHP_EOL;
+}
+```
+
+WhatsApp, Telegram and push have the same in each delivery's `Responses` /
+`$responses` when you read a send back. The body is the provider's own and can
+change shape, so show it or log it, and decide from the typed fields.
+
 `events:read` reads every message's history in the tenant, recipients
 included. A second key for the job that needs it keeps your sending key as
 narrow as it was.

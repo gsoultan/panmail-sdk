@@ -10,6 +10,8 @@ final class WhatsAppMessage
     /**
      * @param array<string, string>  $metadata
      * @param list<WhatsAppDelivery> $deliveries
+     * @param list<ProviderResponse> $responses  what the provider answered to a bulk send as a whole;
+     *                                           only whatsAppMessage() fills it
      */
     public function __construct(
         public readonly string $id,
@@ -37,6 +39,7 @@ final class WhatsAppMessage
         public readonly array $metadata,
         public readonly ?\DateTimeImmutable $createdAt,
         public readonly array $deliveries,
+        public readonly array $responses = [],
     ) {
     }
 }

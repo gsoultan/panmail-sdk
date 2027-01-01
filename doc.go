@@ -40,6 +40,9 @@
 //
 //	events, err := client.MessageEvents(ctx, result.MessageID)
 //
+// EventResponses returns what the mail provider itself answered about the copy
+// of a message one event is about.
+//
 // # Suppressions
 //
 // CheckSuppression and RemoveSuppression look up and lift an address on the
