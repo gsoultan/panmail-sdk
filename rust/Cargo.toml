@@ -18,7 +18,7 @@ include = ["src/**", "tests/**", "README.md", "Cargo.toml", "../testdata/*.json"
 # SHA-256 and HMAC are written here. Without the default feature the crate
 # is the wire codec and webhook verification alone, with no dependency.
 [dependencies]
-kinetio-http-io = { git = "https://github.com/gsoultan/kinetio-http", branch = "main", optional = true }
+kinetio-http-io = { git = "https://github.com/gsoultan/kinetio-http", branch = "main", features = ["tls"], optional = true }
 kinetio-http-tls = { git = "https://github.com/gsoultan/kinetio-http", branch = "main", optional = true }
 
 [features]
@@ -28,7 +28,7 @@ client = ["dep:kinetio-http-io", "dep:kinetio-http-tls"]
 
 [dev-dependencies]
 # The runtime the tests run the client on; the version kinetio-http uses.
-kinetio = "0.2"
+kinetio = "0.3.6"
 
 [lints.rust]
 # Forbidden in the library by lib.rs; the allocation test needs a counting

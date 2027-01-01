@@ -10,7 +10,7 @@ same contract, so one client talks to either.
 ```toml
 [dependencies]
 panmail = { git = "https://github.com/gsoultan/panmail-sdk" }
-kinetio = "0.2"
+kinetio = "0.3.6"
 ```
 
 ```rust
