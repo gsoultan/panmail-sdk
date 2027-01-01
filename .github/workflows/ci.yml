@@ -56,7 +56,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           # Pinned so a new release cannot turn main red on a rule nobody
           # chose. Dependabot proposes the bump; CI proves it on the PR.
