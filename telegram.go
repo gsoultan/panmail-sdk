@@ -210,6 +210,10 @@ type TelegramDelivery struct {
 	SentAt    time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
+
+	// Responses is what the provider answered about this delivery: at most one
+	// of each kind, the newest. Only TelegramMessage fills it.
+	Responses []ProviderResponse
 }
 
 // TelegramMessage is a send as the gateway has it now.
@@ -546,21 +550,22 @@ type telegramMessageWire struct {
 }
 
 type telegramDeliveryWire struct {
-	ID                string     `json:"id"`
-	MessageID         string     `json:"messageId"`
-	BotID             string     `json:"botId"`
-	ChatID            string     `json:"chatId"`
-	ChatName          string     `json:"chatName"`
-	Outcome           enumName   `json:"outcome"`
-	Failure           enumName   `json:"failure"`
-	Attempts          int        `json:"attempts"`
-	NextAttemptAt     time.Time  `json:"nextAttemptAt"`
-	TelegramMessageID int64Value `json:"telegramMessageId"`
-	HTTPStatus        int        `json:"httpStatus"`
-	ErrorMessage      string     `json:"errorMessage"`
-	SentAt            time.Time  `json:"sentAt"`
-	CreatedAt         time.Time  `json:"createdAt"`
-	UpdatedAt         time.Time  `json:"updatedAt"`
+	ID                string                 `json:"id"`
+	MessageID         string                 `json:"messageId"`
+	BotID             string                 `json:"botId"`
+	ChatID            string                 `json:"chatId"`
+	ChatName          string                 `json:"chatName"`
+	Outcome           enumName               `json:"outcome"`
+	Failure           enumName               `json:"failure"`
+	Attempts          int                    `json:"attempts"`
+	NextAttemptAt     time.Time              `json:"nextAttemptAt"`
+	TelegramMessageID int64Value             `json:"telegramMessageId"`
+	HTTPStatus        int                    `json:"httpStatus"`
+	ErrorMessage      string                 `json:"errorMessage"`
+	SentAt            time.Time              `json:"sentAt"`
+	CreatedAt         time.Time              `json:"createdAt"`
+	UpdatedAt         time.Time              `json:"updatedAt"`
+	Responses         []providerResponseWire `json:"responses"`
 }
 
 func orName[T ~string](v enumName, zero T) T {
@@ -604,6 +609,7 @@ func (m *telegramMessageWire) message() TelegramMessage {
 			SentAt:            d.SentAt,
 			CreatedAt:         d.CreatedAt,
 			UpdatedAt:         d.UpdatedAt,
+			Responses:         responsesFromWire(d.Responses),
 		})
 	}
 	return out

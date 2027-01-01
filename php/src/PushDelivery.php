@@ -39,6 +39,14 @@ final class PushDelivery
         public readonly bool $skippedKnownInvalid,
         public readonly ?\DateTimeImmutable $createdAt,
         public readonly ?\DateTimeImmutable $updatedAt,
+
+        /**
+         * What the provider answered about this delivery: at most one of each
+         * kind, the newest. Only pushMessage() fills it.
+         *
+         * @var list<ProviderResponse>
+         */
+        public readonly array $responses = [],
     ) {
     }
 }

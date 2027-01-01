@@ -193,6 +193,10 @@ type WhatsAppDelivery struct {
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
+
+	// Responses is what the provider answered about this delivery: at most one
+	// of each kind, the newest. Only WhatsAppMessage fills it.
+	Responses []ProviderResponse
 }
 
 // WhatsAppMessage is a send as the gateway has it now.
@@ -221,6 +225,10 @@ type WhatsAppMessage struct {
 	CreatedAt time.Time
 
 	Deliveries []WhatsAppDelivery
+
+	// Responses is what the provider answered to a bulk send as a whole. Only
+	// WhatsAppMessage fills it.
+	Responses []ProviderResponse
 }
 
 // WhatsAppResult is what SendWhatsApp queued.
@@ -419,25 +427,27 @@ type whatsAppMessageWire struct {
 	Metadata       map[string]string      `json:"metadata"`
 	CreatedAt      time.Time              `json:"createdAt"`
 	Deliveries     []whatsAppDeliveryWire `json:"deliveries"`
+	Responses      []providerResponseWire `json:"responses"`
 }
 
 type whatsAppDeliveryWire struct {
-	ID                string    `json:"id"`
-	MessageID         string    `json:"messageId"`
-	ProviderID        string    `json:"providerId"`
-	ToNumber          string    `json:"toNumber"`
-	ToName            string    `json:"toName"`
-	Outcome           enumName  `json:"outcome"`
-	Status            enumName  `json:"status"`
-	StatusAt          time.Time `json:"statusAt"`
-	Attempts          int       `json:"attempts"`
-	NextAttemptAt     time.Time `json:"nextAttemptAt"`
-	BroadcastID       string    `json:"broadcastId"`
-	WhatsAppMessageID string    `json:"whatsappMessageId"`
-	HTTPStatus        int       `json:"httpStatus"`
-	ErrorMessage      string    `json:"errorMessage"`
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	ID                string                 `json:"id"`
+	MessageID         string                 `json:"messageId"`
+	ProviderID        string                 `json:"providerId"`
+	ToNumber          string                 `json:"toNumber"`
+	ToName            string                 `json:"toName"`
+	Outcome           enumName               `json:"outcome"`
+	Status            enumName               `json:"status"`
+	StatusAt          time.Time              `json:"statusAt"`
+	Attempts          int                    `json:"attempts"`
+	NextAttemptAt     time.Time              `json:"nextAttemptAt"`
+	BroadcastID       string                 `json:"broadcastId"`
+	WhatsAppMessageID string                 `json:"whatsappMessageId"`
+	HTTPStatus        int                    `json:"httpStatus"`
+	ErrorMessage      string                 `json:"errorMessage"`
+	CreatedAt         time.Time              `json:"createdAt"`
+	UpdatedAt         time.Time              `json:"updatedAt"`
+	Responses         []providerResponseWire `json:"responses"`
 }
 
 func (m *whatsAppMessageWire) message() WhatsAppMessage {
@@ -466,6 +476,7 @@ func (m *whatsAppMessageWire) message() WhatsAppMessage {
 		Metadata:       m.Metadata,
 		CreatedAt:      m.CreatedAt,
 		Deliveries:     make([]WhatsAppDelivery, 0, len(m.Deliveries)),
+		Responses:      responsesFromWire(m.Responses),
 	}
 	for _, d := range m.Deliveries {
 		outcome := WhatsAppOutcome(d.Outcome)
@@ -493,6 +504,7 @@ func (m *whatsAppMessageWire) message() WhatsAppMessage {
 			ErrorMessage:      d.ErrorMessage,
 			CreatedAt:         d.CreatedAt,
 			UpdatedAt:         d.UpdatedAt,
+			Responses:         responsesFromWire(d.Responses),
 		})
 	}
 	return out

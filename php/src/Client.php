@@ -99,6 +99,7 @@ final class Client
      * dashboard's delivery views read from.
      */
     private const LIST_EVENTS_PROCEDURE = '/panmail.v1.EventService/ListEvents';
+    private const GET_EVENT_PROCEDURE = '/panmail.v1.EventService/GetEvent';
 
     /**
      * How many events each request asks for. The gateway's PostgreSQL store
@@ -470,6 +471,7 @@ final class Client
                 skippedKnownInvalid: ($d['skippedKnownInvalid'] ?? false) === true,
                 createdAt: self::timestamp($d['createdAt'] ?? null),
                 updatedAt: self::timestamp($d['updatedAt'] ?? null),
+                responses: self::providerResponses($d['responses'] ?? []),
             );
         }
 
@@ -897,6 +899,7 @@ final class Client
                 errorMessage: self::text($d['errorMessage'] ?? ''),
                 createdAt: self::timestamp($d['createdAt'] ?? null),
                 updatedAt: self::timestamp($d['updatedAt'] ?? null),
+                responses: self::providerResponses($d['responses'] ?? []),
             );
         }
         $mode = self::text($m['mode'] ?? '');
@@ -919,6 +922,7 @@ final class Client
             metadata: $metadata,
             createdAt: self::timestamp($m['createdAt'] ?? null),
             deliveries: $deliveries,
+            responses: self::providerResponses($m['responses'] ?? []),
         );
     }
 
@@ -1081,6 +1085,7 @@ final class Client
                 sentAt: self::timestamp($d['sentAt'] ?? null),
                 createdAt: self::timestamp($d['createdAt'] ?? null),
                 updatedAt: self::timestamp($d['updatedAt'] ?? null),
+                responses: self::providerResponses($d['responses'] ?? []),
             );
         }
         $content = is_array($m['content'] ?? null) ? $m['content'] : [];
@@ -1318,6 +1323,61 @@ final class Client
             'panmail: the gateway was still paging after ' . self::MAX_EVENT_PAGES . ' pages of '
             . self::EVENT_PAGE_SIZE . ' events for one message'
         );
+    }
+
+    /**
+     * What the mail provider answered about the copy of a message that one
+     * event is about, given that event's id from messageEvents(): at most one
+     * answer of each kind, the newest. Every event of the same message and
+     * recipient has the same answers, so one call per recipient is enough.
+     *
+     * It is empty when the gateway has none: the message has not been tried
+     * yet, its event is too old, or the gateway predates provider responses.
+     * WhatsApp, Telegram and push sends carry theirs on each delivery instead.
+     *
+     * The key needs the events:read scope. Nothing is retried; reading changes
+     * nothing.
+     *
+     * @return list<ProviderResponse>
+     *
+     * @throws InvalidMessageException no event id
+     * @throws AuthException           the key was missing, rejected, or lacks events:read
+     * @throws ApiException            any other refusal
+     * @throws TransportException      the request did not complete
+     */
+    public function eventResponses(string $eventId): array
+    {
+        if ($eventId === '') {
+            throw new InvalidMessageException('panmail: an event id is required');
+        }
+        // The gateway's answer carries the whole email, attachments and all,
+        // unless told to leave it out.
+        $body = self::encodeRequest(['id' => $eventId, 'omitMessage' => true], 'the event id');
+        $decoded = $this->post(self::GET_EVENT_PROCEDURE, $body, $this->classify(...), 'an event');
+
+        return self::providerResponses($decoded['responses'] ?? []);
+    }
+
+    /** @return list<ProviderResponse> */
+    private static function providerResponses(mixed $listed): array
+    {
+        $out = [];
+        foreach (is_array($listed) ? $listed : [] as $r) {
+            if (!is_array($r)) {
+                continue;
+            }
+            $kind = self::text($r['kind'] ?? '');
+            $out[] = new ProviderResponse(
+                kind: $kind === '' ? ProviderResponseKind::UNSPECIFIED : $kind,
+                source: self::text($r['source'] ?? ''),
+                via: self::text($r['via'] ?? ''),
+                httpStatus: (int) self::text($r['httpStatus'] ?? 0),
+                body: self::text($r['body'] ?? ''),
+                at: self::timestamp($r['at'] ?? null),
+            );
+        }
+
+        return $out;
     }
 
     /**
